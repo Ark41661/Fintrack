@@ -2,12 +2,18 @@ import 'package:fintrack/features/accounts/screens/account_detail_screen.dart';
 import 'package:fintrack/features/accounts/screens/accounts_screen.dart';
 import 'package:fintrack/features/budgets/screens/budgets_screen.dart';
 import 'package:fintrack/features/dashboard/screens/dashboard_screen.dart';
+import 'package:fintrack/features/debts/screens/debts_screen.dart';
+import 'package:fintrack/features/onboarding/screens/onboarding_screen.dart';
 import 'package:fintrack/features/plans/screens/plan_detail_screen.dart';
 import 'package:fintrack/features/plans/screens/plan_form_screen.dart';
 import 'package:fintrack/features/plans/screens/plans_screen.dart';
+import 'package:fintrack/features/quick_add/screens/quick_add_sheet.dart';
 import 'package:fintrack/features/recurring/screens/recurring_form_screen.dart';
 import 'package:fintrack/features/recurring/screens/recurring_list_screen.dart';
 import 'package:fintrack/features/reports/screens/reports_screen.dart';
+import 'package:fintrack/features/settings/screens/categories_screen.dart';
+import 'package:fintrack/features/settings/screens/notification_settings_screen.dart';
+import 'package:fintrack/features/settings/screens/profile_screen.dart';
 import 'package:fintrack/features/settings/screens/settings_screen.dart';
 import 'package:fintrack/features/shell/main_shell.dart';
 import 'package:fintrack/features/transactions/screens/transaction_form_screen.dart';
@@ -46,12 +52,42 @@ final appRouter = GoRouter(
           pageBuilder: (context, state) =>
               const NoTransitionPage(child: ReportsScreen()),
         ),
-        GoRoute(
-          path: '/settings',
-          pageBuilder: (context, state) =>
-              const NoTransitionPage(child: SettingsScreen()),
-        ),
       ],
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/settings',
+      builder: (context, state) => const SettingsScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/settings/categories',
+      builder: (context, state) => const CategoriesScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/settings/profile',
+      builder: (context, state) => const ProfileScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/settings/notifications',
+      builder: (context, state) => const NotificationSettingsScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/onboarding',
+      builder: (context, state) => const OnboardingScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/debts',
+      builder: (context, state) => const DebtsScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/quick-add',
+      builder: (context, state) => const QuickAddSheet(),
     ),
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,
@@ -88,6 +124,13 @@ final appRouter = GoRouter(
           templateNote: extra?['note'] as String?,
         );
       },
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/transaction/:id/edit',
+      builder: (context, state) => TransactionFormScreen(
+        transactionId: state.pathParameters['id'],
+      ),
     ),
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,
@@ -129,7 +172,8 @@ final appRouter = GoRouter(
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/recurring/:id/edit',
-      builder: (context, state) => RecurringFormScreen(recurringId: state.pathParameters['id']),
+      builder: (context, state) =>
+          RecurringFormScreen(recurringId: state.pathParameters['id']),
     ),
   ],
 );

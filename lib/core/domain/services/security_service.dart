@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:fintrack/core/database/app_database.dart';
@@ -12,7 +13,23 @@ class SecurityService {
   final _storage = const FlutterSecureStorage();
   final _localAuth = LocalAuthentication();
   static const _pinKey = 'pin_hash';
+  static const _pinSaltKey = 'pin_salt';
   static const _biometricKey = 'biometric_enabled';
+  static const _hashIterations = 10000;
+
+  String _generateSalt() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    return base64UrlEncode(bytes);
+  }
+
+  String _hashPinWithSalt(String pin, String salt) {
+    List<int> digest = utf8.encode('$salt:$pin');
+    for (var i = 0; i < _hashIterations; i++) {
+      digest = sha256.convert(digest).bytes;
+    }
+    return base64UrlEncode(digest);
+  }
 
   Future<bool> isPinSet() async {
     final hash = await _storage.read(key: _pinKey);
@@ -20,21 +37,38 @@ class SecurityService {
   }
 
   Future<void> setPin(String pin) async {
-    if (pin.length != 4) throw Exception('PIN harus 4 digit');
-    final hash = sha256.convert(utf8.encode(pin)).toString();
+    if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
+      throw Exception('PIN harus 4 digit angka');
+    }
+    final salt = _generateSalt();
+    final hash = _hashPinWithSalt(pin, salt);
+    await _storage.write(key: _pinSaltKey, value: salt);
     await _storage.write(key: _pinKey, value: hash);
     await _db.setSetting('pin_set', 'true');
   }
 
   Future<bool> verifyPin(String pin) async {
     final stored = await _storage.read(key: _pinKey);
-    if (stored == null) return false;
-    final hash = sha256.convert(utf8.encode(pin)).toString();
-    return stored == hash;
+    if (stored == null || stored.isEmpty) return false;
+    final salt = await _storage.read(key: _pinSaltKey);
+
+    if (salt != null && salt.isNotEmpty) {
+      return stored == _hashPinWithSalt(pin, salt);
+    }
+
+    // Kompatibilitas hash legacy (SHA-256 tanpa salt): verifikasi lalu migrasi otomatis.
+    final legacyHash = sha256.convert(utf8.encode(pin)).toString();
+    if (stored == legacyHash) {
+      await setPin(pin);
+      return true;
+    }
+    return false;
   }
 
   Future<void> removePin() async {
     await _storage.delete(key: _pinKey);
+    await _storage.delete(key: _pinSaltKey);
+    await _storage.delete(key: _biometricKey);
     await _db.setSetting('pin_set', 'false');
   }
 
@@ -49,8 +83,11 @@ class SecurityService {
 
   Future<bool> canUseBiometric() async {
     try {
-      return await _localAuth.canCheckBiometrics ||
-          await _localAuth.isDeviceSupported();
+      final supported = await _localAuth.isDeviceSupported();
+      final canCheck = await _localAuth.canCheckBiometrics;
+      if (!supported || !canCheck) return false;
+      final available = await _localAuth.getAvailableBiometrics();
+      return available.isNotEmpty;
     } catch (_) {
       return false;
     }

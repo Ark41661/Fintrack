@@ -8,23 +8,26 @@ class ExportImportService {
   ExportImportService(this._db);
 
   final AppDatabase _db;
-  static const schemaVersion = 1;
+  static const schemaVersion = 2;
+
+  String _csvEscape(String value) {
+    final escaped = value.replaceAll('"', '""');
+    if (escaped.contains(',') || escaped.contains('"') || escaped.contains('\n')) {
+      return '"$escaped"';
+    }
+    return escaped;
+  }
 
   Future<Map<String, dynamic>> exportToJson() async {
     final accounts = await _db.getAllAccounts();
     final categories = await _db.getAllCategories();
     final transactions = await _db.getAllTransactions();
     final plans = await _db.getAllPlans();
+    final planSources = await _db.getAllPlanSources();
     final budgets = await _db.select(_db.budgets).get();
     final templates = await _db.getQuickTemplates();
-    final recurring = await _db.getActiveRecurring();
-    final planSources = <Map<String, dynamic>>[];
-    for (final plan in plans) {
-      final sources = await _db.getPlanSources(plan.id);
-      for (final s in sources) {
-        planSources.add(s.toJson());
-      }
-    }
+    final recurring = await _db.getAllRecurring();
+    final settings = await _db.getAllSettings();
 
     return {
       'schemaVersion': schemaVersion,
@@ -33,10 +36,14 @@ class ExportImportService {
       'categories': categories.map((c) => c.toJson()).toList(),
       'transactions': transactions.map((t) => t.toJson()).toList(),
       'planAllocations': plans.map((p) => p.toJson()).toList(),
-      'planAllocationSources': planSources,
+      'planAllocationSources': planSources.map((s) => s.toJson()).toList(),
       'budgets': budgets.map((b) => b.toJson()).toList(),
       'quickTemplates': templates.map((t) => t.toJson()).toList(),
       'recurringTransactions': recurring.map((r) => r.toJson()).toList(),
+      'appSettings': settings
+          .where((s) => s.key != 'pin_set')
+          .map((s) => s.toJson())
+          .toList(),
     };
   }
 
@@ -56,7 +63,11 @@ class ExportImportService {
     _validateSchema(data);
 
     if (backup) {
-      await exportToFile();
+      try {
+        await exportToFile();
+      } catch (_) {
+        // Jangan gagalkan import hanya karena auto-backup lokal gagal.
+      }
     }
 
     await _db.transaction(() async {
@@ -109,6 +120,12 @@ class ExportImportService {
               RecurringTransaction.fromJson(raw as Map<String, dynamic>),
             );
       }
+      for (final raw in (data['appSettings'] as List? ?? [])) {
+        final setting = AppSetting.fromJson(raw as Map<String, dynamic>);
+        if (setting.key != 'pin_set') {
+          await _db.setSetting(setting.key, setting.value);
+        }
+      }
     });
   }
 
@@ -120,7 +137,7 @@ class ExportImportService {
 
   void _validateSchema(Map<String, dynamic> data) {
     final version = data['schemaVersion'];
-    if (version == null || version is! int) {
+    if (version == null || version is! int || version < 1) {
       throw Exception('File backup tidak valid: schemaVersion hilang');
     }
     if (version > schemaVersion) {
@@ -133,29 +150,42 @@ class ExportImportService {
     }
   }
 
-  Future<String> exportTransactionsCsv() async {
-    final txs = await _db.getAllTransactions();
+  Future<String> exportTransactionsCsv({
+    DateTime? start,
+    DateTime? end,
+    String fileSuffix = 'all',
+  }) async {
+    final txs = (start != null && end != null)
+        ? await _db.getTransactionsInRange(start, end)
+        : await _db.getAllTransactions();
     final categories = {for (final c in await _db.getAllCategories()) c.id: c.name};
     final accounts = {for (final a in await _db.getAllAccounts()) a.id: a.name};
 
-    final buffer = StringBuffer('id,type,amount,account,to_account,category,plan_id,fee,date,note\n');
+    final buffer = StringBuffer(
+      'id,type,amount,account,to_account,category,plan_id,fee,date,note\n',
+    );
     for (final tx in txs) {
       buffer.writeln([
-        tx.id,
-        tx.type,
-        tx.amount,
-        accounts[tx.accountId] ?? tx.accountId,
-        tx.toAccountId != null ? accounts[tx.toAccountId] ?? tx.toAccountId : '',
-        tx.categoryId != null ? categories[tx.categoryId] ?? tx.categoryId : '',
-        tx.planId ?? '',
-        tx.feeAmount,
-        tx.date.toIso8601String(),
-        '"${tx.note.replaceAll('"', '""')}"',
+        _csvEscape(tx.id),
+        _csvEscape(tx.type),
+        tx.amount.toStringAsFixed(0),
+        _csvEscape(accounts[tx.accountId] ?? tx.accountId),
+        _csvEscape(tx.toAccountId != null
+            ? accounts[tx.toAccountId] ?? tx.toAccountId!
+            : ''),
+        _csvEscape(tx.categoryId != null
+            ? categories[tx.categoryId] ?? tx.categoryId!
+            : ''),
+        _csvEscape(tx.planId ?? ''),
+        tx.feeAmount.toStringAsFixed(0),
+        _csvEscape(tx.date.toIso8601String()),
+        _csvEscape(tx.note),
       ].join(','));
     }
 
     final dir = await getApplicationDocumentsDirectory();
-    final path = '${dir.path}/fintrack_transactions.csv';
+    final safeSuffix = fileSuffix.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final path = '${dir.path}/fintrack_transactions_$safeSuffix.csv';
     await File(path).writeAsString(buffer.toString());
     return path;
   }
@@ -164,8 +194,14 @@ class ExportImportService {
     final accounts = await _db.getAllAccounts();
     final buffer = StringBuffer('id,name,type,initial_balance,is_active,created_at\n');
     for (final a in accounts) {
-      buffer.writeln(
-          '${a.id},${a.name},${a.type},${a.initialBalance},${a.isActive},${a.createdAt.toIso8601String()}');
+      buffer.writeln([
+        _csvEscape(a.id),
+        _csvEscape(a.name),
+        _csvEscape(a.type),
+        a.initialBalance.toStringAsFixed(0),
+        a.isActive,
+        _csvEscape(a.createdAt.toIso8601String()),
+      ].join(','));
     }
     final dir = await getApplicationDocumentsDirectory();
     final path = '${dir.path}/fintrack_accounts.csv';

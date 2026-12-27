@@ -21,6 +21,14 @@ class TransactionTypes {
   static const expense = 'expense';
   static const transfer = 'transfer';
   static const adjustment = 'adjustment';
+
+  static String label(String type) => switch (type) {
+        income => 'Pemasukan',
+        expense => 'Pengeluaran',
+        transfer => 'Transfer',
+        adjustment => 'Koreksi Saldo',
+        _ => type,
+      };
 }
 
 class CategoryTypes {

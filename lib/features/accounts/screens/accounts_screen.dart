@@ -81,28 +81,25 @@ class _AccountCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return FutureBuilder<double>(
-      future: ref.read(balanceCalculatorProvider).calculateAccountBalance(account.id),
-      builder: (context, snapshot) {
-        final balance = snapshot.data ?? 0;
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: Color(account.color).withValues(alpha: 0.2),
-              child: Icon(Icons.account_balance, color: Color(account.color)),
-            ),
-            title: Text(account.name),
-            subtitle: Text(
-              '${AccountTypes.label(account.type)}${account.isActive ? '' : ' (Diarsipkan)'}',
-            ),
-            trailing: Text(
-              formatCurrency(balance),
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            onTap: () => context.push('/accounts/${account.id}'),
-          ),
-        );
-      },
+    final balancesMap = ref.watch(accountBalancesProvider).valueOrNull ?? {};
+    final balance = balancesMap[account.id] ?? account.initialBalance;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: Color(account.color).withValues(alpha: 0.2),
+          child: Icon(Icons.account_balance, color: Color(account.color)),
+        ),
+        title: Text(account.name),
+        subtitle: Text(
+          '${AccountTypes.label(account.type)}${account.isActive ? '' : ' (Diarsipkan)'}',
+        ),
+        trailing: Text(
+          formatCurrency(balance),
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        onTap: () => context.push('/accounts/${account.id}'),
+      ),
     );
   }
 }
@@ -236,7 +233,8 @@ class _AccountFormScreenState extends ConsumerState<AccountFormScreen> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
-              value: _type,
+              key: ValueKey('acc_form_type_$_type'),
+              initialValue: _type,
               decoration: const InputDecoration(
                 labelText: 'Tipe Rekening',
                 prefixIcon: Icon(Icons.category),

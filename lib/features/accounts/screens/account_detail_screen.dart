@@ -1,225 +1,295 @@
+import 'package:fintrack/core/database/app_database.dart';
 import 'package:fintrack/core/domain/models/enums.dart';
 import 'package:fintrack/core/providers/providers.dart';
+import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
 import 'package:fintrack/core/utils/date_utils.dart' as date_util;
 import 'package:fintrack/core/widgets/amount_input.dart';
+import 'package:fintrack/core/widgets/app_alert.dart';
+import 'package:fintrack/features/accounts/widgets/account_modal.dart';
+import 'package:fintrack/features/transactions/widgets/transaction_detail_modal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-class AccountDetailScreen extends ConsumerStatefulWidget {
+class AccountDetailScreen extends ConsumerWidget {
   const AccountDetailScreen({super.key, required this.accountId});
 
   final String accountId;
 
   @override
-  ConsumerState<AccountDetailScreen> createState() => _AccountDetailScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accountsAsync = ref.watch(allAccountsProvider);
+    final balancesMap = ref.watch(accountBalancesProvider).valueOrNull ?? {};
+    final lockedMap = ref.watch(accountLockedAmountsProvider).valueOrNull ?? {};
+    final allTxs = ref.watch(transactionsProvider).valueOrNull ?? <Transaction>[];
 
-class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder(
-      future: ref.read(databaseProvider).getAccountById(widget.accountId),
-      builder: (context, accountSnapshot) {
-        if (!accountSnapshot.hasData) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return accountsAsync.when(
+      loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (e, _) => Scaffold(body: Center(child: Text('Error: $e'))),
+      data: (accounts) {
+        final account = accounts.where((a) => a.id == accountId).firstOrNull;
+        if (account == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Detail Rekening')),
+            body: const Center(child: Text('Rekening tidak ditemukan')),
+          );
         }
-        final account = accountSnapshot.data!;
+
+        final balance = balancesMap[account.id] ?? account.initialBalance;
+        final locked = lockedMap[account.id] ?? 0;
+        final free = (balance - locked).clamp(0.0, double.infinity).toDouble();
+        final txs = allTxs
+            .where((t) => t.accountId == account.id || t.toAccountId == account.id)
+            .toList();
+
         return Scaffold(
           appBar: AppBar(
             title: Text(account.name),
             actions: [
               IconButton(
-                icon: const Icon(Icons.edit),
-                onPressed: () => context.push('/accounts/${account.id}/edit'),
+                icon: const Icon(Icons.edit_outlined),
+                tooltip: 'Edit rekening',
+                onPressed: () => showAccountModal(context, ref, accountId: account.id),
               ),
             ],
           ),
-          body: FutureBuilder<double>(
-            future: ref
-                .read(balanceCalculatorProvider)
-                .calculateAccountBalance(account.id),
-            builder: (context, balanceSnapshot) {
-              final balance = balanceSnapshot.data ?? 0;
-              return ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      Text('Saldo Saat Ini', style: Theme.of(context).textTheme.bodySmall),
+                      const SizedBox(height: 6),
+                      Text(
+                        formatCurrency(balance),
+                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'monospace',
+                            ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
-                          Text('Saldo Saat Ini',
-                              style: Theme.of(context).textTheme.bodySmall),
-                          const SizedBox(height: 8),
-                          Text(
-                            formatCurrency(balance),
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineMedium
-                                ?.copyWith(fontWeight: FontWeight.bold),
+                          Column(
+                            children: [
+                              const Text(
+                                'Bebas Terpakai',
+                                style: TextStyle(fontSize: 11, color: AppTheme.emerald),
+                              ),
+                              Text(
+                                formatCurrency(free),
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.emerald,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Column(
+                            children: [
+                              const Text(
+                                'Terkunci Rencana',
+                                style: TextStyle(fontSize: 11, color: AppTheme.amber),
+                              ),
+                              Text(
+                                formatCurrency(locked),
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.amber,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _showAdjustDialog(context, balance),
-                          icon: const Icon(Icons.tune),
-                          label: const Text('Koreksi Saldo'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            await ref
-                                .read(databaseProvider)
-                                .archiveAccount(account.id);
-                            invalidateFinancialData(ref);
-                            if (context.mounted) context.pop();
-                          },
-                          icon: const Icon(Icons.archive),
-                          label: const Text('Arsipkan'),
-                        ),
-                      ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  Text('Riwayat Mutasi',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  FutureBuilder(
-                    future: ref
-                        .read(databaseProvider)
-                        .getTransactionsForAccount(account.id),
-                    builder: (context, txSnapshot) {
-                      final txs = txSnapshot.data ?? [];
-                      if (txs.isEmpty) {
-                        return const Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Center(child: Text('Belum ada transaksi')),
-                        );
-                      }
-                      return Column(
-                        children: txs.map((tx) {
-                          final isCredit = tx.type == TransactionTypes.income ||
-                              (tx.type == TransactionTypes.transfer &&
-                                  tx.toAccountId == account.id) ||
-                              (tx.type == TransactionTypes.adjustment &&
-                                  tx.amount > 0);
-                          return Card(
-                            child: ListTile(
-                              onTap: () async {
-                                // show detail
-                                final detail = await showModalBottomSheet(
-                                  context: context,
-                                  isScrollControlled: true,
-                                  backgroundColor: Colors.transparent,
-                                  builder: (_) => Container(
-                                    decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-                                    padding: const EdgeInsets.all(16),
-                                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children:[
-                                      Center(child: Container(width:40, height:4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(20)))),
-                                      const SizedBox(height:12),
-                                      Text(tx.note.isEmpty? tx.type: tx.note, style: const TextStyle(fontWeight: FontWeight.w800)),
-                                      Text(date_util.formatDateTime(tx.date), style: const TextStyle(fontSize:11, color: Colors.grey)),
-                                      const SizedBox(height:8),
-                                      Text(formatCurrency(tx.amount), style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w900, color: isCredit? Colors.green: Colors.red)),
-                                    ]),
-                                  ),
-                                );
-                              },
-                              title: Text(
-                                  tx.note.isNotEmpty ? tx.note : tx.type),
-                              subtitle: Text(date_util.formatDateTime(tx.date)),
-                              trailing: Row(mainAxisSize: MainAxisSize.min, children:[
-                                Text(
-                                  '${isCredit ? '+' : '-'}${formatCurrency(tx.amount)}',
-                                  style: TextStyle(
-                                    color: isCredit ? Colors.green : Colors.red,
-                                    fontWeight: FontWeight.bold,
-                                    fontFamily: 'monospace',
-                                  ),
-                                ),
-                                const SizedBox(width:4),
-                                const Icon(Icons.chevron_right, size:14),
-                              ]),
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    },
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showAdjustDialog(context, ref, balance),
+                      icon: const Icon(Icons.tune),
+                      label: const Text('Koreksi Saldo'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: account.isActive
+                          ? () => _archiveAccount(context, ref, account, balance, locked)
+                          : null,
+                      icon: const Icon(Icons.archive_outlined),
+                      label: Text(account.isActive ? 'Arsipkan' : 'Diarsipkan'),
+                    ),
                   ),
                 ],
-              );
-            },
+              ),
+              const SizedBox(height: 24),
+              Text('Riwayat Mutasi (${txs.length})',
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              if (txs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: Text('Belum ada transaksi')),
+                )
+              else
+                Column(
+                  children: txs.map((tx) {
+                    final isCredit = tx.type == TransactionTypes.income ||
+                        (tx.type == TransactionTypes.transfer &&
+                            tx.toAccountId == account.id) ||
+                        (tx.type == TransactionTypes.adjustment && tx.amount > 0);
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        onTap: () => showTransactionDetailModal(context, ref, tx),
+                        title: Text(
+                          tx.note.isNotEmpty
+                              ? tx.note
+                              : TransactionTypes.label(tx.type),
+                        ),
+                        subtitle: Text(date_util.formatDateTime(tx.date)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${isCredit ? '+' : '-'}${formatCurrency(tx.amount.abs())}',
+                              style: TextStyle(
+                                color: isCredit ? AppTheme.emerald : AppTheme.rose,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.chevron_right, size: 16),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+            ],
           ),
         );
       },
     );
   }
 
-  Future<void> _showAdjustDialog(BuildContext context, double currentBalance) async {
-    final controller = TextEditingController(
-      text: formatRupiahNoSymbol(currentBalance),
+  Future<void> _archiveAccount(
+    BuildContext context,
+    WidgetRef ref,
+    Account account,
+    double balance,
+    double locked,
+  ) async {
+    if (locked > 0) {
+      await showErrorAlert(
+        context,
+        title: 'Tidak Dapat Diarsipkan',
+        message:
+            'Rekening "${account.name}" masih memiliki dana sebesar ${formatCurrency(locked)} yang terkunci di rencana aktif. Tarik atau cairkan rencana tersebut terlebih dahulu.',
+      );
+      return;
+    }
+
+    final balanceWarning = balance != 0
+        ? '\n\nPerhatian: Rekening ini masih memiliki saldo ${formatCurrency(balance)}. Mengarsipkannya akan mengeluarkan saldo ini dari Total Kekayaan Bersih.'
+        : '';
+
+    final confirm = await showConfirmAlert(
+      context,
+      title: 'Arsipkan Rekening?',
+      message: 'Rekening "${account.name}" akan dinonaktifkan dari daftar aktif.$balanceWarning',
+      confirmText: 'Ya, Arsipkan',
+      confirmColor: AppTheme.rose,
     );
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Koreksi / Sesuaikan Saldo'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Saldo di app: ${formatCurrency(currentBalance)}'),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                labelText: 'Saldo fisik riil saat ini',
-                prefixText: 'Rp ',
-                hintText: '0',
+    if (!confirm) return;
+
+    await ref.read(databaseProvider).archiveAccount(account.id);
+    invalidateFinancialData(ref);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rekening "${account.name}" diarsipkan')),
+      );
+      context.pop();
+    }
+  }
+
+  Future<void> _showAdjustDialog(
+    BuildContext context,
+    WidgetRef ref,
+    double currentBalance,
+  ) async {
+    final controller = TextEditingController(
+      text: formatRupiahNoSymbol(currentBalance < 0 ? 0 : currentBalance),
+    );
+    try {
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Koreksi / Sesuaikan Saldo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Saldo di app: ${formatCurrency(currentBalance)}'),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                decoration: const InputDecoration(
+                  labelText: 'Saldo fisik riil saat ini',
+                  prefixText: 'Rp ',
+                  hintText: '0',
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [ThousandsFormatter()],
+                style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700),
               ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [ThousandsFormatter()],
-              style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700),
-            ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sesuaikan')),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sesuaikan')),
-        ],
-      ),
-    );
+      );
 
-    if (result == true && context.mounted) {
-      final physical = double.tryParse(controller.text.replaceAll(RegExp(r'[^0-9]'),'')) ?? 0;
-      try {
-        await ref.read(transactionServiceProvider).adjustBalance(
-              accountId: widget.accountId,
-              physicalBalance: physical,
-              date: DateTime.now(),
+      if (result == true && context.mounted) {
+        final physical =
+            double.tryParse(controller.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+        try {
+          await ref.read(transactionServiceProvider).adjustBalance(
+                accountId: accountId,
+                physicalBalance: physical,
+                date: DateTime.now(),
+              );
+          invalidateFinancialData(ref);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Saldo berhasil disesuaikan')),
             );
-        invalidateFinancialData(ref);
-        setState(() {});
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Saldo berhasil disesuaikan')),
-          );
-        }
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.toString())),
-          );
+          }
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+            );
+          }
         }
       }
+    } finally {
+      controller.dispose();
     }
   }
 }

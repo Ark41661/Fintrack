@@ -27,32 +27,35 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+          await _createIndexes();
           await _seedCategories();
         },
         onUpgrade: (m, from, to) async {
-          if (from < 3) {
-            // Bersihkan SEMUA demo agar kosong kecuali kategori
-            await customStatement('DELETE FROM accounts');
-            await customStatement('DELETE FROM recurring_transactions');
-            await customStatement('DELETE FROM budgets');
-            await customStatement('DELETE FROM plan_allocations');
-            await customStatement('DELETE FROM plan_allocation_sources');
-            await customStatement('DELETE FROM transactions');
-            await customStatement('DELETE FROM quick_templates');
-            await customStatement('DELETE FROM app_settings WHERE key = \'profile_name\'');
-            // pastikan kategori ada
+          if (from < 4) {
+            await _createIndexes();
             final cats = await customSelect('SELECT COUNT(*) as c FROM categories').getSingleOrNull();
             final count = cats?.data['c'] as int? ?? 0;
             if (count == 0) await _seedCategories();
           }
         },
       );
+
+  Future<void> _createIndexes() async {
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions (date DESC)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_account ON transactions (account_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_to_account ON transactions (to_account_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions (category_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_plan ON transactions (plan_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_plan_sources_plan ON plan_allocation_sources (plan_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_plan_sources_account ON plan_allocation_sources (account_id)');
+    await customStatement('CREATE INDEX IF NOT EXISTS idx_budgets_period ON budgets (year, month)');
+  }
 
   Future<void> _seedCategories() async {
     const uuid = Uuid();
@@ -101,12 +104,27 @@ class AppDatabase extends _$AppDatabase {
         ..orderBy([(c) => OrderingTerm.asc(c.name)]))
       .get();
 
-  Future<Category?> getCategoryByName(String name) => (select(categories)
-        ..where((c) => c.name.equals(name)))
-      .getSingleOrNull();
+  Future<Category?> getCategoryByName(String name, {String? type}) {
+    final query = select(categories)..where((c) => c.name.equals(name));
+    if (type != null) {
+      query.where((c) => c.type.equals(type));
+    }
+    query.limit(1);
+    return query.getSingleOrNull();
+  }
 
   Future<Category?> getCategoryById(String id) =>
       (select(categories)..where((c) => c.id.equals(id))).getSingleOrNull();
+
+  Future<int> insertCategory(CategoriesCompanion category) =>
+      into(categories).insert(category);
+
+  Future<bool> updateCategory(Category category) =>
+      update(categories).replace(category);
+
+  Future<int> setCategoryArchived(String id, bool archived) =>
+      (update(categories)..where((c) => c.id.equals(id)))
+          .write(CategoriesCompanion(isArchived: Value(archived)));
 
   // --- Transactions ---
 
@@ -138,8 +156,14 @@ class AppDatabase extends _$AppDatabase {
             ..orderBy([(t) => OrderingTerm.desc(t.date)]))
           .get();
 
+  Future<Transaction?> getTransactionById(String id) =>
+      (select(transactions)..where((t) => t.id.equals(id))).getSingleOrNull();
+
   Future<int> insertTransaction(TransactionsCompanion tx) =>
       into(transactions).insert(tx);
+
+  Future<bool> updateTransaction(Transaction tx) =>
+      update(transactions).replace(tx);
 
   Future<bool> deleteTransaction(String id) =>
       (delete(transactions)..where((t) => t.id.equals(id))).go().then((c) => c > 0);
@@ -169,9 +193,22 @@ class AppDatabase extends _$AppDatabase {
       into(planAllocationSources).insert(source);
 
   Future<List<PlanAllocationSource>> getPlanSources(String planId) =>
-      (select(planAllocationSources)..where((s) => s.planId.equals(planId))).get();
+      (select(planAllocationSources)
+            ..where((s) => s.planId.equals(planId))
+            ..orderBy([(s) => OrderingTerm.desc(s.allocatedAt)]))
+          .get();
 
   Future<List<PlanAllocationSource>> getAllPlanSources() => select(planAllocationSources).get();
+
+  Future<int> updatePlanSourceAmount(String sourceId, double newAmount) =>
+      (update(planAllocationSources)..where((s) => s.id.equals(sourceId)))
+          .write(PlanAllocationSourcesCompanion(amount: Value(newAmount)));
+
+  Future<int> deletePlanSource(String sourceId) =>
+      (delete(planAllocationSources)..where((s) => s.id.equals(sourceId))).go();
+
+  Future<int> deletePlanSourcesForPlan(String planId) =>
+      (delete(planAllocationSources)..where((s) => s.planId.equals(planId))).go();
 
   // --- Budgets ---
 
@@ -185,6 +222,34 @@ class AppDatabase extends _$AppDatabase {
 
   Future<bool> deleteBudget(String id) =>
       (delete(budgets)..where((b) => b.id.equals(id))).go().then((c) => c > 0);
+
+  Future<int> copyBudgetsFromMonth({
+    required int fromMonth,
+    required int fromYear,
+    required int toMonth,
+    required int toYear,
+  }) async {
+    final prev = await getBudgetsForMonth(fromMonth, fromYear);
+    if (prev.isEmpty) return 0;
+    final current = await getBudgetsForMonth(toMonth, toYear);
+    final existingCatIds = {for (final b in current) b.categoryId};
+    const uuid = Uuid();
+    var copied = 0;
+    await transaction(() async {
+      for (final b in prev) {
+        if (existingCatIds.contains(b.categoryId)) continue;
+        await upsertBudget(BudgetsCompanion.insert(
+          id: uuid.v4(),
+          categoryId: b.categoryId,
+          amount: b.amount,
+          month: toMonth,
+          year: toYear,
+        ));
+        copied++;
+      }
+    });
+    return copied;
+  }
 
   // --- Quick Templates ---
 
@@ -233,6 +298,8 @@ class AppDatabase extends _$AppDatabase {
   // --- Export helpers ---
 
   Future<List<Category>> getAllCategories() => select(categories).get();
+
+  Future<List<AppSetting>> getAllSettings() => select(appSettings).get();
 }
 
 LazyDatabase _openConnection() => openConnection();

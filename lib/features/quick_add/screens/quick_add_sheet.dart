@@ -1,7 +1,9 @@
-import 'package:drift/drift.dart' hide Column;
 import 'package:fintrack/core/database/app_database.dart';
 import 'package:fintrack/core/domain/models/enums.dart';
 import 'package:fintrack/core/providers/providers.dart';
+import 'package:fintrack/core/theme/app_theme.dart';
+import 'package:fintrack/core/utils/currency_formatter.dart';
+import 'package:fintrack/core/widgets/amount_input.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,7 +17,7 @@ class QuickAddSheet extends ConsumerWidget {
     final templatesAsync = ref.watch(quickTemplatesProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Tambah Cepat')),
+      appBar: AppBar(title: const Text('Tambah Cepat & Template')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -25,8 +27,11 @@ class QuickAddSheet extends ConsumerWidget {
                 child: _QuickTypeButton(
                   icon: Icons.arrow_downward,
                   label: 'Pemasukan',
-                  color: Colors.green,
-                  onTap: () => context.push('/transaction/new', extra: {'type': TransactionTypes.income}),
+                  color: AppTheme.emerald,
+                  onTap: () => context.push(
+                    '/transaction/new',
+                    extra: {'type': TransactionTypes.income},
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -34,8 +39,11 @@ class QuickAddSheet extends ConsumerWidget {
                 child: _QuickTypeButton(
                   icon: Icons.arrow_upward,
                   label: 'Pengeluaran',
-                  color: Colors.red,
-                  onTap: () => context.push('/transaction/new', extra: {'type': TransactionTypes.expense}),
+                  color: AppTheme.rose,
+                  onTap: () => context.push(
+                    '/transaction/new',
+                    extra: {'type': TransactionTypes.expense},
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -43,8 +51,11 @@ class QuickAddSheet extends ConsumerWidget {
                 child: _QuickTypeButton(
                   icon: Icons.swap_horiz,
                   label: 'Transfer',
-                  color: Colors.blue,
-                  onTap: () => context.push('/transaction/new', extra: {'type': TransactionTypes.transfer}),
+                  color: AppTheme.royalBlue,
+                  onTap: () => context.push(
+                    '/transaction/new',
+                    extra: {'type': TransactionTypes.transfer},
+                  ),
                 ),
               ),
             ],
@@ -53,13 +64,16 @@ class QuickAddSheet extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Quick Templates', style: Theme.of(context).textTheme.titleMedium),
+              Text('Template Transaksi 1-Tap',
+                  style: Theme.of(context).textTheme.titleMedium),
               IconButton(
                 icon: const Icon(Icons.add),
+                tooltip: 'Tambah template',
                 onPressed: () => _addTemplate(context, ref),
               ),
             ],
           ),
+          const SizedBox(height: 8),
           templatesAsync.when(
             data: (templates) {
               if (templates.isEmpty) {
@@ -72,20 +86,27 @@ class QuickAddSheet extends ConsumerWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: templates.map((t) {
-                  return ActionChip(
-                    label: Text('${t.name} Rp${t.amount.toStringAsFixed(0)}'),
-                    onPressed: () => context.push('/transaction/new', extra: {
-                      'type': TransactionTypes.expense,
-                      'amount': t.amount,
-                      'categoryId': t.categoryId,
-                      'accountId': t.accountId,
-                      'note': t.name,
-                    }),
+                  return InputChip(
+                    label: Text('${t.name} • ${formatCurrency(t.amount)}'),
+                    onPressed: () => context.push(
+                      '/transaction/new',
+                      extra: {
+                        'type': TransactionTypes.expense,
+                        'amount': t.amount,
+                        'categoryId': t.categoryId,
+                        'accountId': t.accountId,
+                        'note': t.name,
+                      },
+                    ),
+                    onDeleted: () async {
+                      await ref.read(databaseProvider).deleteTemplate(t.id);
+                      ref.invalidate(quickTemplatesProvider);
+                    },
                   );
                 }).toList(),
               );
             },
-            loading: () => const CircularProgressIndicator(),
+            loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => Text('Error: $e'),
           ),
         ],
@@ -99,49 +120,91 @@ class QuickAddSheet extends ConsumerWidget {
     String? categoryId;
     String? accountId;
 
-    final categories = await ref.read(databaseProvider).getCategoriesByType(CategoryTypes.expense);
+    final categories =
+        await ref.read(databaseProvider).getCategoriesByType(CategoryTypes.expense);
     final accounts = await ref.read(databaseProvider).getActiveAccounts();
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      nameController.dispose();
+      amountController.dispose();
+      return;
+    }
 
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Template Baru'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama')),
-            TextField(controller: amountController, decoration: const InputDecoration(labelText: 'Nominal', prefixText: 'Rp ')),
-            DropdownButtonFormField<String>(
-              decoration: const InputDecoration(labelText: 'Kategori'),
-              items: categories.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-              onChanged: (v) => categoryId = v,
+    if (accounts.isEmpty) {
+      nameController.dispose();
+      amountController.dispose();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Buat rekening terlebih dahulu sebelum membuat template.')),
+      );
+      return;
+    }
+
+    try {
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Template Baru'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Nama Template'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountController,
+                  decoration: const InputDecoration(labelText: 'Nominal', prefixText: 'Rp '),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [ThousandsFormatter()],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'Kategori'),
+                  items: categories
+                      .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                      .toList(),
+                  onChanged: (v) => categoryId = v,
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'Rekening'),
+                  items: accounts
+                      .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                      .toList(),
+                  onChanged: (v) => accountId = v,
+                ),
+              ],
             ),
-            DropdownButtonFormField<String>(
-              decoration: const InputDecoration(labelText: 'Rekening'),
-              items: accounts.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
-              onChanged: (v) => accountId = v,
-            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
-        ],
-      ),
-    );
+      );
 
-    if (result == true && categoryId != null && accountId != null) {
-      await ref.read(databaseProvider).insertTemplate(
-            QuickTemplatesCompanion.insert(
-              id: const Uuid().v4(),
-              name: nameController.text,
-              amount: double.tryParse(amountController.text) ?? 0,
-              categoryId: categoryId!,
-              accountId: accountId!,
-            ),
-          );
-      ref.invalidate(quickTemplatesProvider);
+      final parsedAmount =
+          double.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+      if (result == true &&
+          nameController.text.trim().isNotEmpty &&
+          parsedAmount > 0 &&
+          categoryId != null &&
+          accountId != null) {
+        await ref.read(databaseProvider).insertTemplate(
+              QuickTemplatesCompanion.insert(
+                id: const Uuid().v4(),
+                name: nameController.text.trim(),
+                amount: parsedAmount,
+                categoryId: categoryId!,
+                accountId: accountId!,
+              ),
+            );
+        ref.invalidate(quickTemplatesProvider);
+      }
+    } finally {
+      nameController.dispose();
+      amountController.dispose();
     }
   }
 }
@@ -164,14 +227,14 @@ class _QuickTypeButton extends StatelessWidget {
     return Card(
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(24),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
               Icon(icon, color: color, size: 32),
               const SizedBox(height: 8),
-              Text(label, style: const TextStyle(fontSize: 12)),
+              Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
             ],
           ),
         ),
