@@ -2,6 +2,22 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fintrack/core/database/app_database.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
+
+class OtaPatchResult {
+  const OtaPatchResult({
+    required this.isEngineAvailable,
+    required this.currentPatchNumber,
+    required this.restartRequired,
+    required this.message,
+  });
+
+  final bool isEngineAvailable;
+  final int? currentPatchNumber;
+  final bool restartRequired;
+  final String message;
+}
 
 class AppUpdateInfo {
   const AppUpdateInfo({
@@ -10,6 +26,7 @@ class AppUpdateInfo {
     required this.hasUpdate,
     this.releaseNotes = '',
     this.downloadUrl,
+    this.isDirectApk = false,
   });
 
   final String currentVersion;
@@ -17,18 +34,116 @@ class AppUpdateInfo {
   final bool hasUpdate;
   final String releaseNotes;
   final String? downloadUrl;
+  final bool isDirectApk;
 }
 
 class UpdateCheckService {
   UpdateCheckService(this._db);
 
   final AppDatabase _db;
+  final ShorebirdUpdater _shorebird = ShorebirdUpdater();
 
-  static const String currentVersion = '1.1.0';
+  static const String currentVersion = '1.2.0';
+  static const String defaultRepo = 'Ark41661/Fintrack';
   static const String _repoSettingKey = 'github_update_repo';
 
+  bool get isOtaAvailable {
+    try {
+      return _shorebird.isAvailable;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<int?> getCurrentOtaPatchNumber() async {
+    try {
+      if (!_shorebird.isAvailable) return null;
+      final patch = await _shorebird.readCurrentPatch();
+      return patch?.number;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Non-blocking silent OTA check & download saat app startup (100% aman saat offline).
+  Future<void> checkAndDownloadOtaPatchSilent() async {
+    try {
+      if (!_shorebird.isAvailable) return;
+      final status = await _shorebird.checkForUpdate();
+      if (status == UpdateStatus.outdated) {
+        await _shorebird.update();
+      }
+    } catch (_) {}
+  }
+
+  /// Cek & unduh patch Shorebird OTA secara eksplisit dari halaman Setelan.
+  Future<OtaPatchResult> checkAndDownloadOtaPatch() async {
+    try {
+      if (!_shorebird.isAvailable) {
+        return const OtaPatchResult(
+          isEngineAvailable: false,
+          currentPatchNumber: null,
+          restartRequired: false,
+          message:
+              'Mesin OTA aktif otomatis pada build hasil "shorebird release android".',
+        );
+      }
+
+      final current = await _shorebird.readCurrentPatch();
+      final status = await _shorebird.checkForUpdate();
+
+      switch (status) {
+        case UpdateStatus.upToDate:
+          return OtaPatchResult(
+            isEngineAvailable: true,
+            currentPatchNumber: current?.number,
+            restartRequired: false,
+            message: current != null
+                ? 'Patch OTA terbaru sudah aktif (Patch #${current.number}) ✓'
+                : 'Aplikasi sudah versi terbaru (belum ada patch OTA baru) ✓',
+          );
+        case UpdateStatus.restartRequired:
+          return OtaPatchResult(
+            isEngineAvailable: true,
+            currentPatchNumber: current?.number,
+            restartRequired: true,
+            message:
+                'Patch OTA terbaru sudah terunduh! Tutup dan buka ulang FinTrack untuk menerapkannya.',
+          );
+        case UpdateStatus.outdated:
+          await _shorebird.update();
+          final next = await _shorebird.readNextPatch();
+          return OtaPatchResult(
+            isEngineAvailable: true,
+            currentPatchNumber: current?.number,
+            restartRequired: true,
+            message:
+                'Patch #${next?.number ?? 'baru'} berhasil diunduh otomatis! Tutup dan buka ulang FinTrack sekarang.',
+          );
+        case UpdateStatus.unavailable:
+          return const OtaPatchResult(
+            isEngineAvailable: false,
+            currentPatchNumber: null,
+            restartRequired: false,
+            message: 'Layanan OTA belum tersedia pada build ini.',
+          );
+      }
+    } catch (e) {
+      return OtaPatchResult(
+        isEngineAvailable: isOtaAvailable,
+        currentPatchNumber: await getCurrentOtaPatchNumber(),
+        restartRequired: false,
+        message: 'Tidak dapat mengecek patch OTA (pastikan internet aktif): $e',
+      );
+    }
+  }
+
   Future<String> getConfiguredRepo() async {
-    return (await _db.getSetting(_repoSettingKey))?.trim() ?? '';
+    final saved = (await _db.getSetting(_repoSettingKey))?.trim();
+    if (saved == null || saved.isEmpty) {
+      return defaultRepo;
+    }
+    return saved;
   }
 
   Future<void> setConfiguredRepo(String ownerRepo) async {
@@ -82,12 +197,14 @@ class UpdateCheckService {
       final tag = (json['tag_name'] as String? ?? currentVersion).trim();
       final notes = (json['body'] as String? ?? '').trim();
       String? apkUrl;
+      bool directApk = false;
       final assets = json['assets'] as List<dynamic>? ?? [];
       for (final a in assets) {
         final m = a as Map<String, dynamic>;
         final name = (m['name'] as String? ?? '').toLowerCase();
         if (name.endsWith('.apk')) {
           apkUrl = m['browser_download_url'] as String?;
+          directApk = true;
           break;
         }
       }
@@ -99,7 +216,52 @@ class UpdateCheckService {
         hasUpdate: isNewerVersion(tag, currentVersion),
         releaseNotes: notes,
         downloadUrl: apkUrl,
+        isDirectApk: directApk,
       );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Unduh file APK langsung ke cache lokal dengan callback progress (0.0 .. 1.0)
+  /// untuk 1-Tap In-App Update via Android FileProvider!
+  Future<String> downloadApkWithProgress(
+    String url, {
+    void Function(double progress)? onProgress,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('User-Agent', 'FinTrack/$currentVersion');
+      final resp = await req.close();
+      if (resp.statusCode != 200) {
+        throw Exception('Gagal mengunduh APK (HTTP ${resp.statusCode}).');
+      }
+
+      final cacheDir = await getTemporaryDirectory();
+      final file = File('${cacheDir.path}/fintrack_update.apk');
+      if (await file.exists()) {
+        await file.delete();
+      }
+
+      final sink = file.openWrite();
+      final total = resp.contentLength;
+      var received = 0;
+
+      try {
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            onProgress?.call((received / total).clamp(0.0, 1.0));
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      onProgress?.call(1.0);
+      return file.path;
     } finally {
       client.close(force: true);
     }

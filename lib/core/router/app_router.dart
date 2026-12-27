@@ -3,6 +3,7 @@ import 'package:fintrack/features/accounts/screens/accounts_screen.dart';
 import 'package:fintrack/features/budgets/screens/budgets_screen.dart';
 import 'package:fintrack/features/dashboard/screens/dashboard_screen.dart';
 import 'package:fintrack/features/debts/screens/debts_screen.dart';
+import 'package:fintrack/features/debts/screens/split_bill_screen.dart';
 import 'package:fintrack/features/onboarding/screens/onboarding_screen.dart';
 import 'package:fintrack/features/plans/screens/plan_detail_screen.dart';
 import 'package:fintrack/features/plans/screens/plan_form_screen.dart';
@@ -83,6 +84,11 @@ final appRouter = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       path: '/debts',
       builder: (context, state) => const DebtsScreen(),
+    ),
+    GoRoute(
+      parentNavigatorKey: _rootNavigatorKey,
+      path: '/split-bill',
+      builder: (context, state) => const SplitBillScreen(),
     ),
     GoRoute(
       parentNavigatorKey: _rootNavigatorKey,

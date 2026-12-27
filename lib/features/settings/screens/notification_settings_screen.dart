@@ -331,6 +331,23 @@ class _NotificationSettingsScreenState
                           ),
                         ),
                       ),
+                      if (!_listenerGranted) ...[
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: TextButton.icon(
+                            onPressed: () => ref
+                                .read(nativeBridgeServiceProvider)
+                                .openAppDetailsSettings(),
+                            icon: const Icon(LucideIcons.lockOpen, size: 14),
+                            label: const Text(
+                              'Tombol terkunci (Android 13+)? Buka Info Aplikasi → Izinkan setelan dibatasi',
+                              style: TextStyle(fontSize: 11),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

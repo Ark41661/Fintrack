@@ -5,8 +5,11 @@ import 'package:fintrack/core/providers/providers.dart';
 import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
 import 'package:fintrack/core/widgets/amount_input.dart';
+import 'package:fintrack/core/widgets/summary_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
 Future<void> showAccountModal(
@@ -35,24 +38,11 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
   final _numberCtrl = TextEditingController();
   final _balanceCtrl = TextEditingController();
   String _type = AccountTypes.bank;
-  String _color = '#2563EB';
+  int _colorInt = kAccentColorPalette.first;
   bool _loading = false;
   DateTime? _origCreated;
 
-  final _colors = const [
-    '#2563EB',
-    '#1D4ED8',
-    '#0284C7',
-    '#0EA5E9',
-    '#10B981',
-    '#059669',
-    '#6366F1',
-    '#8B5CF6',
-  ];
-
-  int get _colorInt => int.parse(_color.replaceFirst('#', '0xFF'));
-  double get _balance =>
-      double.tryParse(_balanceCtrl.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  double get _balance => evaluateAmountExpression(_balanceCtrl.text);
 
   @override
   void initState() {
@@ -76,7 +66,7 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
       _balanceCtrl.text = formatRupiahNoSymbol(acc.initialBalance);
       setState(() {
         _type = acc.type;
-        _color = '#${acc.color.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+        _colorInt = acc.color;
         _origCreated = acc.createdAt;
       });
     }
@@ -86,7 +76,7 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Mohon masukkan nama rekening / dompet.')),
+        const SnackBar(content: Text('Mohon masukkan nama dompet.')),
       );
       return;
     }
@@ -111,14 +101,16 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
       } else {
         await db.insertAccount(comp);
       }
+      HapticFeedback.mediumImpact();
       invalidateFinancialData(ref);
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(widget.accountId != null
-                ? 'Rekening diperbarui'
-                : 'Rekening "$name" disimpan'),
+                ? 'Dompet diperbarui'
+                : 'Dompet "$name" disimpan'),
+            backgroundColor: AppTheme.emerald,
           ),
         );
       }
@@ -135,65 +127,67 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
   Widget build(BuildContext context) {
     final isEdit = widget.accountId != null;
     final surface = AppTheme.surfaceCard(context);
-    final border = AppTheme.borderColor(context);
+    final secondary = AppTheme.secondaryText(context);
 
     return Container(
       decoration: BoxDecoration(
         color: surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-        border: Border(top: BorderSide(color: border)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
       child: Column(
         children: [
-          Stack(
-            children: [
-              Align(
-                alignment: Alignment.topCenter,
-                child: Container(
-                  margin: const EdgeInsets.only(top: 10),
-                  width: 40,
-                  height: 4,
+          Center(
+            child: Container(
+              margin: const EdgeInsets.only(top: 10),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: secondary.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
                   decoration: BoxDecoration(
-                    color: border,
-                    borderRadius: BorderRadius.circular(20),
+                    color: Color(_colorInt).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(LucideIcons.wallet, size: 17, color: Color(_colorInt)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    isEdit ? 'Edit Dompet' : 'Tambah Dompet Baru',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
-                child: Row(
-                  children: [
-                    const Icon(Icons.account_balance, size: 18, color: AppTheme.royalBlue),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isEdit ? 'Edit Rekening / Dompet' : 'Tambah Rekening / Dompet Baru',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, size: 18),
-                      tooltip: 'Tutup',
-                    ),
-                  ],
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(LucideIcons.x, size: 19),
+                  tooltip: 'Tutup',
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          Divider(height: 1, color: border),
+          const Divider(height: 1),
           Expanded(
             child: ListView(
               padding: EdgeInsets.only(
                 left: 20,
                 right: 20,
-                top: 16,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+                top: 14,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
               ),
               children: [
-                const Text('Tipe Rekening',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                const Text('Tipe Dompet',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
                 GridView.count(
                   crossAxisCount: 5,
@@ -205,112 +199,100 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
                   children: [
                     _TypeBtn(
                       label: 'Bank',
-                      icon: Icons.account_balance,
+                      icon: LucideIcons.landmark,
+                      color: Color(_colorInt),
                       selected: _type == AccountTypes.bank,
                       onTap: () => setState(() => _type = AccountTypes.bank),
                     ),
                     _TypeBtn(
                       label: 'E-Wallet',
-                      icon: Icons.smartphone,
+                      icon: LucideIcons.smartphone,
+                      color: Color(_colorInt),
                       selected: _type == AccountTypes.ewallet,
                       onTap: () => setState(() => _type = AccountTypes.ewallet),
                     ),
                     _TypeBtn(
                       label: 'Tunai',
-                      icon: Icons.wallet_outlined,
+                      icon: LucideIcons.banknote,
+                      color: Color(_colorInt),
                       selected: _type == AccountTypes.cash,
                       onTap: () => setState(() => _type = AccountTypes.cash),
                     ),
                     _TypeBtn(
                       label: 'Invest',
-                      icon: Icons.trending_up,
+                      icon: LucideIcons.trendingUp,
+                      color: Color(_colorInt),
                       selected: _type == AccountTypes.investment,
                       onTap: () => setState(() => _type = AccountTypes.investment),
                     ),
                     _TypeBtn(
                       label: 'Lainnya',
-                      icon: Icons.more_horiz,
+                      icon: LucideIcons.ellipsis,
+                      color: Color(_colorInt),
                       selected: _type == AccountTypes.other,
                       onTap: () => setState(() => _type = AccountTypes.other),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                const Text('Nama Rekening / Akun *',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
+                const SizedBox(height: 14),
                 TextField(
                   controller: _nameCtrl,
+                  textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(
-                    hintText: 'Contoh: BCA Payroll, GoPay Utama, Dompet Saku...',
-                    hintStyle: TextStyle(fontSize: 12),
+                    labelText: 'Nama Dompet / Bank *',
+                    hintText: 'Contoh: BCA Payroll, GoPay Utama, Tunai...',
                   ),
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 12),
-                const Text('Nomor Rekening / No HP (Opsional)',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
                 TextField(
                   controller: _numberCtrl,
                   decoration: const InputDecoration(
+                    labelText: 'Nomor Rekening / HP (Opsional)',
                     hintText: 'Contoh: 8820 491 201 atau 0812-xxxx',
-                    hintStyle: TextStyle(fontSize: 12),
                   ),
-                  style: const TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 12),
-                const Text('Saldo Awal (Rp)',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
                 TextField(
                   controller: _balanceCtrl,
                   keyboardType: TextInputType.number,
                   inputFormatters: [ThousandsFormatter()],
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                  style: AppTheme.moneyStyle(context, fontSize: 16, fontWeight: FontWeight.w800),
+                  decoration: const InputDecoration(
+                    labelText: 'Saldo Awal (Rp)',
+                    hintText: '0',
+                    prefixText: 'Rp ',
                   ),
-                  decoration: const InputDecoration(hintText: '0', prefixText: 'Rp '),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 const Text('Warna Kartu',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _colors.map((c) {
-                      final sel = c == _color;
-                      return GestureDetector(
-                        onTap: () => setState(() => _color = c),
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 10),
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: Color(int.parse(c.replaceFirst('#', '0xFF'))),
-                            shape: BoxShape.circle,
-                            border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
-                            boxShadow: sel
-                                ? [
-                                    BoxShadow(
-                                      color: AppTheme.royalBlue.withValues(alpha: 0.4),
-                                      blurRadius: 6,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: sel
-                              ? const Icon(Icons.check, size: 16, color: Colors.white)
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: kAccentColorPalette.map((c) {
+                    final sel = c == _colorInt;
+                    return GestureDetector(
+                      onTap: () => setState(() => _colorInt = c),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Color(c),
+                          shape: BoxShape.circle,
+                          border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
+                          boxShadow: sel
+                              ? [BoxShadow(color: Color(c).withValues(alpha: 0.45), blurRadius: 8)]
                               : null,
                         ),
-                      );
-                    }).toList(),
-                  ),
+                        child: sel
+                            ? const Icon(LucideIcons.check, size: 15, color: Colors.white)
+                            : null,
+                      ),
+                    );
+                  }).toList(),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 22),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -321,16 +303,8 @@ class _AccountModalState extends ConsumerState<_AccountModal> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
-                        : const Icon(Icons.check, size: 16),
-                    label: Text(
-                      isEdit ? 'Update Rekening' : 'Simpan Rekening',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.royalBlue,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
+                        : const Icon(LucideIcons.check, size: 17),
+                    label: Text(isEdit ? 'Perbarui Dompet' : 'Simpan Dompet'),
                   ),
                 ),
               ],
@@ -346,12 +320,14 @@ class _TypeBtn extends StatelessWidget {
   const _TypeBtn({
     required this.label,
     required this.icon,
+    required this.color,
     required this.selected,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
+  final Color color;
   final bool selected;
   final VoidCallback onTap;
 
@@ -363,21 +339,18 @@ class _TypeBtn extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       child: Container(
         decoration: BoxDecoration(
-          color: selected ? AppTheme.royalBlue : AppTheme.scaffoldBg(context),
+          color: selected ? color : AppTheme.subtleFill(context),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? AppTheme.royalBlue : AppTheme.borderColor(context),
-          ),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 18, color: selected ? Colors.white : secondary),
+            Icon(icon, size: 17, color: selected ? Colors.white : secondary),
             const SizedBox(height: 4),
             Text(
               label,
               style: TextStyle(
-                fontSize: 9,
+                fontSize: 9.5,
                 fontWeight: FontWeight.w700,
                 color: selected ? Colors.white : secondary,
               ),

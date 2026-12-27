@@ -5,7 +5,9 @@ import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
 import 'package:fintrack/core/utils/date_utils.dart' as date_util;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 Future<void> showDeleteVerificationModal(BuildContext context, WidgetRef ref, Transaction tx) {
   return showModalBottomSheet(
@@ -48,7 +50,7 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
   @override
   Widget build(BuildContext context) {
     final surface = AppTheme.surfaceCard(context);
-    final border = AppTheme.borderColor(context);
+    final secondary = AppTheme.secondaryText(context);
 
     return FutureBuilder<_DelData>(
       future: _dataFuture,
@@ -58,83 +60,79 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
             height: 200,
             decoration: BoxDecoration(
               color: surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
             ),
             child: const Center(child: CircularProgressIndicator()),
           );
         }
         final d = snap.data!;
         return Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
           decoration: BoxDecoration(
             color: surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-            border: Border(top: BorderSide(color: border)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Stack(
-                children: [
-                  Align(
-                    child: Container(
-                      margin: const EdgeInsets.only(top: 10),
-                      width: 40,
-                      height: 4,
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: secondary.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFCBD5E1),
-                        borderRadius: BorderRadius.circular(20),
+                        color: AppTheme.rose.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Icon(LucideIcons.shield, size: 18, color: AppTheme.rose),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Hapus Transaksi',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            'Langkah $_step dari 2 • Restorasi Saldo Otomatis',
+                            style: TextStyle(fontSize: 11, color: secondary),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: AppTheme.roseBg,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFFFECDD3)),
-                          ),
-                          child: const Icon(Icons.shield_outlined, size: 16, color: AppTheme.rose),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Verifikasi 2 Langkah Hapus Transaksi',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-                              ),
-                              Text(
-                                'Langkah $_step dari 2 • Proteksi Keamanan FinTrack',
-                                style: const TextStyle(fontSize: 10, color: AppTheme.textSlate500),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close, size: 18),
-                          tooltip: 'Tutup',
-                        ),
-                      ],
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(LucideIcons.x, size: 19),
+                      tooltip: 'Tutup',
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              Divider(height: 1, color: border),
+              const Divider(height: 1),
               Flexible(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.only(
-                    left: 16,
-                    right: 16,
-                    top: 16,
-                    bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    16,
+                    20,
+                    MediaQuery.of(context).viewInsets.bottom +
+                        MediaQuery.of(context).padding.bottom +
+                        20,
                   ),
                   child: _step == 1 ? _step1(context, d) : _step2(context, d),
                 ),
@@ -150,6 +148,13 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
     final tx = widget.transaction;
     final isIncome = tx.type == TransactionTypes.income;
     final isExpense = tx.type == TransactionTypes.expense;
+    final secondary = AppTheme.secondaryText(context);
+    final subtle = AppTheme.subtleFill(context);
+    final badgeColor = isIncome
+        ? AppTheme.emerald
+        : isExpense
+            ? AppTheme.rose
+            : AppTheme.sky;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -157,34 +162,26 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFFBEB),
+            color: AppTheme.amber.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFFDE68A)),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFFD97706)),
-              ),
+              const Icon(LucideIcons.triangleAlert, size: 18, color: AppTheme.amber),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Apakah Anda yakin ingin menghapus transaksi ini?',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                    const Text(
+                      'Yakin ingin menghapus transaksi ini?',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                     ),
-                    SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Text(
-                      'Penghapusan ini akan membatalkan mutasi dan mengembalikan saldo rekening ke posisi sebelum transaksi dicatat.',
-                      style: TextStyle(fontSize: 11, color: Color(0xFFB45309), height: 1.4),
+                      d.restorationMsg,
+                      style: TextStyle(fontSize: 11.5, color: secondary, height: 1.4),
                     ),
                   ],
                 ),
@@ -196,49 +193,40 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: AppTheme.scaffoldBg(context),
+            color: subtle,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppTheme.borderColor(context)),
           ),
           child: Column(
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Tipe Mutasi', style: TextStyle(fontSize: 11, color: AppTheme.textSlate500)),
+                  Text('Tipe Mutasi', style: TextStyle(fontSize: 12, color: secondary)),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: isIncome
-                          ? AppTheme.emeraldBg
-                          : isExpense
-                              ? AppTheme.roseBg
-                              : AppTheme.royalBlueSoftBg,
+                      color: badgeColor.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       TransactionTypes.label(tx.type),
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w800,
-                        color: isIncome
-                            ? AppTheme.emeraldText
-                            : isExpense
-                                ? AppTheme.roseText
-                                : AppTheme.royalBlue,
+                        color: badgeColor,
                       ),
                     ),
                   ),
                 ],
               ),
-              Divider(height: 16, color: AppTheme.borderColor(context)),
+              const Divider(height: 18),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Nominal', style: TextStyle(fontSize: 11, color: AppTheme.textSlate500)),
+                  Text('Nominal', style: TextStyle(fontSize: 12, color: secondary)),
                   Text(
-                    formatCurrency(tx.amount),
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w900),
+                    formatCurrency(tx.amount.abs()),
+                    style: AppTheme.moneyStyle(context, fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ],
               ),
@@ -246,8 +234,9 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Rekening', style: TextStyle(fontSize: 11, color: AppTheme.textSlate500)),
-                  Text(d.accountName, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  Text('Dompet', style: TextStyle(fontSize: 12, color: secondary)),
+                  Text(d.accountName,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 ],
               ),
               if (tx.note.isNotEmpty) ...[
@@ -255,11 +244,12 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Catatan', style: TextStyle(fontSize: 11, color: AppTheme.textSlate500)),
+                    Text('Catatan', style: TextStyle(fontSize: 12, color: secondary)),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         tx.note,
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                         textAlign: TextAlign.right,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -271,72 +261,34 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Tanggal', style: TextStyle(fontSize: 11, color: AppTheme.textSlate500)),
+                  Text('Tanggal', style: TextStyle(fontSize: 12, color: secondary)),
                   Text(
                     date_util.formatDate(tx.date),
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: AppTheme.textSlate600),
+                    style: TextStyle(fontSize: 12, color: secondary, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppTheme.royalBlueSoftBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.royalBlueSoftBorder),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.refresh, size: 16, color: AppTheme.royalBlue),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Restorasi Saldo Otomatis:',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF1E40AF)),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      d.restorationMsg,
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF1D4ED8), height: 1.4),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         Row(
           children: [
             Expanded(
               child: OutlinedButton(
                 onPressed: () => Navigator.pop(context),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text('Batal', style: TextStyle(fontWeight: FontWeight.w700)),
+                child: const Text('Batal'),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: FilledButton.icon(
-                onPressed: () => setState(() => _step = 2),
-                icon: const Icon(Icons.arrow_forward, size: 14),
-                label: const Text('Lanjut Verifikasi', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.royalBlue,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _step = 2);
+                },
+                icon: const Icon(LucideIcons.arrowRight, size: 15),
+                label: const Text('Lanjut'),
               ),
             ),
           ],
@@ -346,18 +298,19 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
   }
 
   Widget _step2(BuildContext context, _DelData d) {
+    final secondary = AppTheme.secondaryText(context);
+
     return Column(
       children: [
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: AppTheme.roseBg,
+            color: AppTheme.rose.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFFECDD3)),
           ),
           child: Row(
             children: [
-              const Icon(Icons.lock_outline, size: 18, color: AppTheme.rose),
+              const Icon(LucideIcons.lock, size: 18, color: AppTheme.rose),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -365,13 +318,17 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
                   children: [
                     const Text(
                       'Verifikasi Keamanan Diperlukan',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF9F1239)),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.rose,
+                      ),
                     ),
                     Text(
                       d.isPinEnabled
                           ? 'Masukkan 4 digit PIN keamanan Anda untuk menyetujui penghapusan.'
                           : 'Ketik "HAPUS" untuk mengonfirmasi tindakan permanen ini.',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFFBE123C), height: 1.3),
+                      style: TextStyle(fontSize: 11.5, color: secondary, height: 1.35),
                     ),
                   ],
                 ),
@@ -381,81 +338,56 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
         ),
         const SizedBox(height: 16),
         if (d.isPinEnabled) ...[
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.key, size: 14, color: AppTheme.royalBlue),
-              SizedBox(width: 6),
-              Text('Masukkan PIN FinTrack', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-            ],
-          ),
-          const SizedBox(height: 12),
           TextField(
             controller: _pinCtrl,
             obscureText: true,
             maxLength: 4,
             keyboardType: TextInputType.number,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 8,
+            style: AppTheme.moneyStyle(
+              context,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 12,
             ),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: '••••',
               counterText: '',
-              filled: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              labelText: 'PIN 4 Digit',
             ),
             onChanged: (_) => setState(() => _error = null),
           ),
         ] else ...[
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text('Ketik HAPUS pada kotak di bawah:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-          ),
-          const SizedBox(height: 8),
           TextField(
             controller: _hapusCtrl,
             textAlign: TextAlign.center,
+            textCapitalization: TextCapitalization.characters,
             style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
+              labelText: 'Ketik HAPUS untuk konfirmasi',
               hintText: 'HAPUS',
-              filled: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onChanged: (_) => setState(() => _error = null),
           ),
         ],
         if (_error != null) ...[
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.roseBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFECDD3)),
+          const SizedBox(height: 10),
+          Text(
+            _error!,
+            style: const TextStyle(
+              color: AppTheme.rose,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
             ),
-            child: Text(
-              _error!,
-              style: const TextStyle(color: AppTheme.roseText, fontSize: 11, fontWeight: FontWeight.w700),
-              textAlign: TextAlign.center,
-            ),
+            textAlign: TextAlign.center,
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         Row(
           children: [
             Expanded(
               child: OutlinedButton(
                 onPressed: _verifying ? null : () => setState(() => _step = 1),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
                 child: const Text('Kembali'),
               ),
             ),
@@ -469,12 +401,11 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : const Icon(Icons.delete_outline, size: 14),
-                label: const Text('Hapus & Pulihkan', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                    : const Icon(LucideIcons.trash2, size: 15),
+                label: const Text('Hapus'),
                 style: FilledButton.styleFrom(
                   backgroundColor: AppTheme.rose,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  foregroundColor: Colors.white,
                 ),
               ),
             ),
@@ -490,6 +421,7 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
       if (d.isPinEnabled) {
         final valid = await ref.read(securityServiceProvider).verifyPin(_pinCtrl.text.trim());
         if (!valid) {
+          HapticFeedback.heavyImpact();
           if (mounted) {
             setState(() {
               _error = 'PIN verifikasi salah. Silakan periksa kembali.';
@@ -511,11 +443,15 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
       }
 
       await ref.read(transactionServiceProvider).deleteTransaction(widget.transaction);
+      HapticFeedback.mediumImpact();
       invalidateFinancialData(ref);
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Transaksi dihapus & saldo dipulihkan')),
+          const SnackBar(
+            content: Text('Transaksi dihapus & saldo dipulihkan'),
+            backgroundColor: AppTheme.emerald,
+          ),
         );
       }
     } catch (e) {
@@ -537,24 +473,25 @@ class _DeleteModalState extends ConsumerState<_DeleteModal> {
     final plan = tx.planId != null ? await db.getPlanById(tx.planId!) : null;
     final isPinEnabled = await sec.isPinSet();
 
-    final accName = acc?.name ?? 'Rekening';
+    final accName = acc?.name ?? 'Dompet';
     String restoration;
     if (tx.type == TransactionTypes.expense) {
-      restoration = 'Saldo $accName akan bertambah kembali sebesar ${formatCurrency(tx.amount)}.';
+      restoration = 'Saldo $accName akan kembali bertambah ${formatCurrency(tx.amount)}.';
       if (plan != null) {
-        restoration += ' Dana rencana "${plan.name}" juga akan dikembalikan sebesar ${formatCurrency(tx.amount)}.';
+        restoration +=
+            ' Dana kantong "${plan.name}" juga dikembalikan ${formatCurrency(tx.amount)}.';
       }
     } else if (tx.type == TransactionTypes.income) {
-      restoration = 'Saldo $accName akan dikurangi kembali sebesar ${formatCurrency(tx.amount)}.';
+      restoration = 'Saldo $accName akan dikurangi kembali ${formatCurrency(tx.amount)}.';
     } else if (tx.type == TransactionTypes.transfer) {
       final totalBack = tx.amount + tx.feeAmount;
-      final feeInfo = tx.feeAmount > 0 ? ' (termasuk biaya admin ${formatCurrency(tx.feeAmount)})' : '';
+      final feeInfo = tx.feeAmount > 0 ? ' (termasuk admin ${formatCurrency(tx.feeAmount)})' : '';
       restoration =
-          'Saldo $accName dikembalikan +${formatCurrency(totalBack)}$feeInfo dan saldo ${toAcc?.name ?? 'Rekening Tujuan'} dikurangi -${formatCurrency(tx.amount)}.';
+          'Saldo $accName kembali +${formatCurrency(totalBack)}$feeInfo dan ${toAcc?.name ?? 'Dompet Tujuan'} dikurangi -${formatCurrency(tx.amount)}.';
     } else {
       final sign = tx.amount >= 0 ? 'dikurangi' : 'ditambah';
       restoration =
-          'Koreksi saldo pada $accName akan dibatalkan ($sign ${formatCurrency(tx.amount.abs())}).';
+          'Koreksi saldo pada $accName dibatalkan ($sign ${formatCurrency(tx.amount.abs())}).';
     }
 
     return _DelData(

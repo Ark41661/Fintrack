@@ -5,9 +5,13 @@ import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
 import 'package:fintrack/core/utils/date_utils.dart' as date_util;
 import 'package:fintrack/core/widgets/amount_input.dart';
+import 'package:fintrack/core/widgets/obsidian_widgets.dart';
+import 'package:fintrack/core/widgets/summary_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
 class BudgetsScreen extends ConsumerWidget {
@@ -21,13 +25,10 @@ class BudgetsScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
       appBar: AppBar(
-        title: Text(
-          'Budget ${date_util.formatMonth(now)}',
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
+        title: Text('Budget ${date_util.formatMonth(now)}'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(LucideIcons.plus, size: 21),
             onPressed: () => context.push('/budgets/new'),
           ),
         ],
@@ -35,45 +36,14 @@ class BudgetsScreen extends ConsumerWidget {
       body: budgetsAsync.when(
         data: (budgets) {
           if (budgets.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surfaceCard(context),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppTheme.borderColor(context)),
-                      ),
-                      child: Icon(
-                        Icons.pie_chart_outline,
-                        size: 40,
-                        color: AppTheme.secondaryText(context),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Belum ada batas anggaran',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Atur budget per kategori agar pengeluaran\nlebih terkontrol tiap bulan.',
-                      style: TextStyle(fontSize: 12, color: AppTheme.secondaryText(context)),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: () => context.push('/budgets/new'),
-                      icon: const Icon(Icons.add),
-                      label: const Text('Tambah Budget'),
-                      style: FilledButton.styleFrom(backgroundColor: AppTheme.royalBlue),
-                    ),
-                  ],
-                ),
+            return EmptyState(
+              icon: LucideIcons.chartPie,
+              message:
+                  'Belum ada batas anggaran bulan ini.\nAtur budget per kategori agar belanja terkontrol.',
+              action: FilledButton.icon(
+                onPressed: () => context.push('/budgets/new'),
+                icon: const Icon(LucideIcons.plus, size: 17),
+                label: const Text('Tambah Budget'),
               ),
             );
           }
@@ -89,10 +59,12 @@ class BudgetsScreen extends ConsumerWidget {
       ),
       floatingActionButton: budgetsAsync.maybeWhen(
         data: (l) => l.isNotEmpty
-            ? FloatingActionButton(
+            ? FloatingActionButton.extended(
                 onPressed: () => context.push('/budgets/new'),
-                backgroundColor: AppTheme.royalBlue,
-                child: const Icon(Icons.add, color: Colors.white),
+                backgroundColor: AppTheme.accentPrimary(context),
+                foregroundColor: AppTheme.accentOnPrimary(context),
+                icon: const Icon(LucideIcons.plus, size: 18),
+                label: const Text('Tambah Budget', style: TextStyle(fontWeight: FontWeight.w700)),
               )
             : null,
         orElse: () => null,
@@ -119,6 +91,7 @@ class _BudgetCard extends ConsumerWidget {
         .fold<double>(0, (s, t) => s + t.amount);
     final pct = budget.amount > 0 ? spent / budget.amount : 0.0;
     final pctLabel = (pct * 100).toStringAsFixed(0);
+    final secondary = AppTheme.secondaryText(context);
 
     final Color col;
     final String status;
@@ -126,63 +99,68 @@ class _BudgetCard extends ConsumerWidget {
       col = AppTheme.emerald;
       status = 'Aman';
     } else if (pct <= 0.89) {
-      col = const Color(0xFFF59E0B);
+      col = AppTheme.amber;
       status = 'Waspada';
     } else if (pct <= 1.0) {
-      col = const Color(0xFFFB923C);
+      col = const Color(0xFFEA580C);
       status = 'Kritis';
     } else {
       col = AppTheme.rose;
-      status = 'Jebol • Over ${formatCurrency(spent - budget.amount)}';
+      status = 'Over ${formatCompactCurrency(spent - budget.amount)}';
     }
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceCard(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.borderColor(context)),
-      ),
+    return ObsidianCard(
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: AppTheme.royalBlue.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
+                  color: (category != null ? Color(category.color) : AppTheme.emerald)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                child: const Icon(Icons.category_outlined, size: 16, color: AppTheme.royalBlue),
+                child: Center(
+                  child: category != null
+                      ? CategoryIconView(
+                          iconName: category.icon,
+                          color: Color(category.color),
+                          size: 18,
+                        )
+                      : const Icon(LucideIcons.tag, size: 17, color: AppTheme.emerald),
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   category?.name ?? 'Kategori',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                 ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: col.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
+                  color: col.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   status,
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: col),
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: col),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           ClipRRect(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(10),
             child: LinearProgressIndicator(
               value: pct.clamp(0.0, 1.0).toDouble(),
-              minHeight: 8,
-              backgroundColor: AppTheme.scaffoldBg(context),
+              minHeight: 7,
+              backgroundColor: AppTheme.subtleFill(context),
               valueColor: AlwaysStoppedAnimation(col),
             ),
           ),
@@ -192,17 +170,18 @@ class _BudgetCard extends ConsumerWidget {
             children: [
               Text(
                 '${formatCurrency(spent)} / ${formatCurrency(budget.amount)}',
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+                style: AppTheme.moneyStyle(
+                  context,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: secondary,
                 ),
               ),
               Text(
                 '$pctLabel%',
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
+                style: AppTheme.moneyStyle(
+                  context,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
                   color: col,
                 ),
@@ -211,26 +190,26 @@ class _BudgetCard extends ConsumerWidget {
           ),
           const SizedBox(height: 10),
           Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              OutlinedButton(
+              TextButton.icon(
                 onPressed: () => _editBudget(context, ref),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                icon: const Icon(LucideIcons.pencil, size: 14),
+                label: const Text('Edit', style: TextStyle(fontSize: 12)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   minimumSize: Size.zero,
                 ),
-                child: const Text('Edit', style: TextStyle(fontSize: 12)),
               ),
-              const SizedBox(width: 8),
-              FilledButton(
+              TextButton.icon(
                 onPressed: () => _deleteBudget(context, ref),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.rose.withValues(alpha: 0.14),
+                icon: const Icon(LucideIcons.trash2, size: 14),
+                label: const Text('Hapus', style: TextStyle(fontSize: 12)),
+                style: TextButton.styleFrom(
                   foregroundColor: AppTheme.rose,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   minimumSize: Size.zero,
-                  elevation: 0,
                 ),
-                child: const Text('Hapus', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -258,11 +237,6 @@ class _BudgetCard extends ConsumerWidget {
     if (ok != true) return;
     await ref.read(databaseProvider).deleteBudget(budget.id);
     invalidateFinancialData(ref);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Budget dihapus')),
-      );
-    }
   }
 
   Future<void> _editBudget(BuildContext context, WidgetRef ref) async {
@@ -285,7 +259,7 @@ class _BudgetCard extends ConsumerWidget {
         ),
       );
       if (ok != true) return;
-      final amt = double.tryParse(ctrl.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+      final amt = evaluateAmountExpression(ctrl.text);
       if (amt <= 0) return;
       await ref.read(databaseProvider).upsertBudget(BudgetsCompanion.insert(
             id: budget.id,
@@ -295,11 +269,6 @@ class _BudgetCard extends ConsumerWidget {
             year: budget.year,
           ));
       invalidateFinancialData(ref);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Budget diperbarui')),
-        );
-      }
     } finally {
       ctrl.dispose();
     }
@@ -323,14 +292,11 @@ class _BudgetFormScreenState extends ConsumerState<BudgetFormScreen> {
     super.dispose();
   }
 
-  double _parse(String v) =>
-      double.tryParse(v.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-
   Future<void> _save() async {
-    final amount = _parse(_amountController.text);
+    final amount = evaluateAmountExpression(_amountController.text);
     if (amount <= 0 || _categoryId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lengkapi kategori & nominal > 0')),
+        const SnackBar(content: Text('Pilih kategori & masukkan batas nominal > Rp 0')),
       );
       return;
     }
@@ -356,11 +322,15 @@ class _BudgetFormScreenState extends ConsumerState<BudgetFormScreen> {
             month: now.month,
             year: now.year,
           ));
+      HapticFeedback.mediumImpact();
       invalidateFinancialData(ref);
       if (mounted) {
         context.pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Budget ditambahkan')),
+          const SnackBar(
+            content: Text('Budget ditambahkan'),
+            backgroundColor: AppTheme.emerald,
+          ),
         );
       }
     } finally {
@@ -371,71 +341,118 @@ class _BudgetFormScreenState extends ConsumerState<BudgetFormScreen> {
   @override
   Widget build(BuildContext context) {
     final cats = ref.watch(expenseCategoriesProvider);
+
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
-      appBar: AppBar(
-        title: const Text('Tambah Budget', style: TextStyle(fontWeight: FontWeight.w800)),
-      ),
+      appBar: AppBar(title: const Text('Tambah Anggaran')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.royalBlue.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.royalBlue.withValues(alpha: 0.25)),
-            ),
+          ObsidianCard(
+            color: AppTheme.emerald.withValues(alpha: 0.10),
+            padding: const EdgeInsets.all(14),
             child: const Row(
               children: [
-                Icon(Icons.info_outline, size: 16, color: AppTheme.royalBlue),
-                SizedBox(width: 8),
+                Icon(LucideIcons.info, size: 17, color: AppTheme.emerald),
+                SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Budget bulanan memicu peringatan otomatis saat terpakai 70%, 90%, dan 100%.',
-                    style: TextStyle(fontSize: 11, color: AppTheme.royalBlue),
+                    'Anggaran bulanan memicu peringatan otomatis saat terpakai 70%, 90%, dan 100%, serta mengaktifkan Laju Belanja (Spending Pace).',
+                    style: TextStyle(fontSize: 11.5, height: 1.4),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 16),
+          ObsidianCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Text(
+                  'Batas Anggaran Bulanan (Rp)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.secondaryText(context),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                BigAmountField(controller: _amountController),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text('Pilih Kategori',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
           cats.when(
-            data: (categories) => DropdownButtonFormField<String>(
-              initialValue: _categoryId,
-              decoration: const InputDecoration(labelText: 'Kategori *'),
-              items: categories
-                  .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
-                  .toList(),
-              onChanged: (v) => setState(() => _categoryId = v),
+            data: (categories) => GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.55,
+              children: categories.map((cat) {
+                final sel = _categoryId == cat.id;
+                final col = Color(cat.color);
+                return InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _categoryId = cat.id);
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: sel ? col : AppTheme.surfaceCard(context),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: sel ? col : AppTheme.hairline(context)),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CategoryIconView(
+                          iconName: cat.icon,
+                          color: sel ? Colors.white : col,
+                          size: 18,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          cat.name,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: sel ? Colors.white : AppTheme.primaryText(context),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
             ),
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => Text('Error: $e'),
           ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _amountController,
-            decoration: const InputDecoration(
-              labelText: 'Batas Budget Bulanan *',
-              prefixText: 'Rp ',
-            ),
-            keyboardType: TextInputType.number,
-            inputFormatters: [ThousandsFormatter()],
-          ),
           const SizedBox(height: 24),
-          FilledButton(
-            onPressed: _loading ? null : _save,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.royalBlue,
-              padding: const EdgeInsets.symmetric(vertical: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _loading ? null : _save,
+              icon: _loading
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Icon(LucideIcons.check, size: 17),
+              label: const Text('Simpan Anggaran'),
             ),
-            child: _loading
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                  )
-                : const Text('Simpan'),
           ),
         ],
       ),

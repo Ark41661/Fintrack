@@ -17,6 +17,10 @@ class FinTrackApp extends ConsumerStatefulWidget {
 class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingObserver {
   bool _locked = false;
   bool _initialLockEvaluated = false;
+  DateTime? _pausedAt;
+  int _autoLockSeconds = 30;
+  String? _pendingActionAfterUnlock;
+
   static const _nativeChannel = MethodChannel('com.fintrack.fintrack/native');
 
   @override
@@ -34,9 +38,18 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
       await notifSvc.initialize(onTap: _handleExternalAction);
       await notifSvc.syncScheduledNotifications();
       final prefs = await notifSvc.getPreferences();
-      await ref
-          .read(nativeBridgeServiceProvider)
-          .setAutoCaptureEnabled(prefs.autoCaptureEnabled);
+      final bridge = ref.read(nativeBridgeServiceProvider);
+      await bridge.setAutoCaptureEnabled(prefs.autoCaptureEnabled);
+
+      final privacyEnabled =
+          await ref.read(securityServiceProvider).isPrivacyScreenEnabled();
+      await bridge.setPrivacyScreenEnabled(privacyEnabled);
+
+      // Jalankan auto-backup mingguan secara diam-diam di background jika sudah waktunya
+      await ref.read(autoBackupServiceProvider).runBackupNow(onlyIfWeeklyDue: true);
+
+      // Cek & unduh Shorebird OTA patch di background tanpa menghambat startup (aman saat offline)
+      ref.read(updateCheckServiceProvider).checkAndDownloadOtaPatchSilent();
 
       _nativeChannel.setMethodCallHandler((call) async {
         if (call.method == 'onLaunchAction') {
@@ -44,8 +57,7 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
         }
       });
 
-      final initialAction =
-          await ref.read(nativeBridgeServiceProvider).consumeLaunchAction();
+      final initialAction = await bridge.consumeLaunchAction();
       if (initialAction != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _handleExternalAction(initialAction);
@@ -55,7 +67,12 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
   }
 
   void _handleExternalAction(String? action) {
-    if (!mounted || action == null || _locked) return;
+    if (!mounted || action == null) return;
+    if (_locked || !_initialLockEvaluated) {
+      // Simpan aksi agar langsung dieksekusi begitu user selesai membuka PIN/Biometrik!
+      _pendingActionAfterUnlock = action;
+      return;
+    }
     if (action == 'debts') {
       appRouter.push('/debts');
       return;
@@ -79,16 +96,33 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
 
   Future<void> _checkInitialLock() async {
     try {
-      final pinSet = await ref.read(securityServiceProvider).isPinSet();
+      final sec = ref.read(securityServiceProvider);
+      final pinSet = await sec.isPinSet();
+      final delay = await sec.getAutoLockSeconds();
       if (mounted) {
         setState(() {
           _locked = pinSet;
+          _autoLockSeconds = delay;
           _initialLockEvaluated = true;
         });
+        if (!pinSet && _pendingActionAfterUnlock != null) {
+          final pending = _pendingActionAfterUnlock;
+          _pendingActionAfterUnlock = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _handleExternalAction(pending);
+          });
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _initialLockEvaluated = true);
     }
+  }
+
+  Future<void> _refreshAutoLockSetting() async {
+    try {
+      _autoLockSeconds =
+          await ref.read(securityServiceProvider).getAutoLockSeconds();
+    } catch (_) {}
   }
 
   @override
@@ -100,13 +134,24 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+      _refreshAutoLockSetting();
       final pinRequired = ref.read(pinRequiredProvider).valueOrNull ?? false;
-      if (pinRequired && !_locked && mounted) {
+      if (pinRequired && _autoLockSeconds == 0 && !_locked && mounted) {
         setState(() => _locked = true);
       }
     } else if (state == AppLifecycleState.resumed) {
       ref.invalidate(capturedDraftsProvider);
       ref.invalidate(habitStatusProvider);
+
+      final pinRequired = ref.read(pinRequiredProvider).valueOrNull ?? false;
+      if (pinRequired && !_locked && _pausedAt != null) {
+        final elapsed = DateTime.now().difference(_pausedAt!).inSeconds;
+        if (elapsed >= _autoLockSeconds && mounted) {
+          setState(() => _locked = true);
+        }
+      }
+      _pausedAt = null;
     }
   }
 
@@ -131,7 +176,15 @@ class _FinTrackAppState extends ConsumerState<FinTrackApp> with WidgetsBindingOb
               Positioned.fill(
                 child: LockScreen(
                   onUnlocked: () {
-                    if (mounted) setState(() => _locked = false);
+                    if (!mounted) return;
+                    setState(() => _locked = false);
+                    final pending = _pendingActionAfterUnlock;
+                    _pendingActionAfterUnlock = null;
+                    if (pending != null) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _handleExternalAction(pending);
+                      });
+                    }
                   },
                 ),
               ),

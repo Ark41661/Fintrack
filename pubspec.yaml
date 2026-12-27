@@ -1,7 +1,7 @@
 name: fintrack
 description: FinTrack - Personal Finance & Money Allocation Planner
 publish_to: 'none'
-version: 1.1.0+5
+version: 1.2.0+7
 
 environment:
   sdk: ^3.11.5
@@ -27,8 +27,10 @@ dependencies:
   collection: ^1.19.1
   lucide_icons_flutter: ^4.0.5
   pdf: ^3.13.1
-  flutter_local_notifications: ^23.2.0
+  flutter_local_notifications: ">=22.0.0 <23.0.0"
   timezone: ^0.11.2
+  archive: ^4.8.3
+  shorebird_code_push: ^2.0.7
 
 dev_dependencies:
   flutter_test:
@@ -52,3 +54,5 @@ flutter:
           weight: 700
         - asset: assets/fonts/PlusJakartaSans-ExtraBold.ttf
           weight: 800
+  assets:
+    - shorebird.yaml

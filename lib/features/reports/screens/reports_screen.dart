@@ -4,6 +4,7 @@ import 'package:fintrack/core/database/app_database.dart';
 import 'package:fintrack/core/domain/models/enums.dart';
 import 'package:fintrack/core/domain/services/balance_calculator.dart';
 import 'package:fintrack/core/domain/services/category_intelligence_service.dart';
+import 'package:fintrack/core/domain/services/wealth_analytics_service.dart';
 import 'package:fintrack/core/providers/providers.dart';
 import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
@@ -62,8 +63,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   bool _isAllMonths = false;
   _ChartMode _chartMode = _ChartMode.cashflow;
   String _search = '';
-  bool _downloadSuccess = false;
-  bool _exportingPdf = false;
+  bool _exporting = false;
 
   void _prevMonth() => setState(() {
         HapticFeedback.selectionClick();
@@ -100,58 +100,44 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     return 0;
   }
 
-  Future<void> _download(List<Transaction> periodTxs) async {
+  Future<void> _exportCsv(PeriodDateRange? range) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
     try {
       final period =
-          _isAllMonths ? 'Semua-Periode' : '${_monthNames[_selectedMonth]}-$_selectedYear';
-      final DateTime? start =
-          _isAllMonths ? null : DateTime(_selectedYear, _selectedMonth + 1, 1);
-      final DateTime? end =
-          _isAllMonths ? null : DateTime(_selectedYear, _selectedMonth + 2, 1);
-
+          range == null ? 'Semua-Periode' : range.label.replaceAll(' ', '-');
       final path = await ref.read(exportImportServiceProvider).exportTransactionsCsv(
-            start: start,
-            end: end,
+            start: range?.start,
+            end: range?.endExclusive,
             fileSuffix: period,
           );
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(path)], text: 'Laporan FinTrack $period'),
+        ShareParams(files: [XFile(path)], text: 'Laporan CSV FinTrack $period'),
       );
       HapticFeedback.lightImpact();
-      if (mounted) {
-        setState(() => _downloadSuccess = true);
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _downloadSuccess = false);
-        });
-      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Gagal ekspor CSV: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
-  Future<void> _downloadPdf() async {
-    if (_exportingPdf) return;
-    setState(() => _exportingPdf = true);
+  Future<void> _exportPdf(PeriodDateRange? range) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
     try {
-      final periodLabel = _isAllMonths
-          ? 'Semua Periode'
-          : '${_monthNames[_selectedMonth]} $_selectedYear';
+      final periodLabel = range?.label ?? 'Semua Periode';
       final fileSuffix =
-          _isAllMonths ? 'Semua-Periode' : '${_monthNames[_selectedMonth]}-$_selectedYear';
-      final DateTime? start =
-          _isAllMonths ? null : DateTime(_selectedYear, _selectedMonth + 1, 1);
-      final DateTime? end =
-          _isAllMonths ? null : DateTime(_selectedYear, _selectedMonth + 2, 1);
-
+          range == null ? 'Semua-Periode' : range.label.replaceAll(' ', '-');
       final path = await ref.read(pdfReportServiceProvider).exportMonthlyStatementPdf(
             periodLabel: periodLabel,
             fileSuffix: fileSuffix,
-            start: start,
-            end: end,
+            start: range?.start,
+            end: range?.endExclusive,
           );
       await SharePlus.instance.share(
         ShareParams(files: [XFile(path)], text: 'FinTrack e-Statement $periodLabel'),
@@ -164,7 +150,35 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _exportingPdf = false);
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _exportExcel(PeriodDateRange? range) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final periodLabel = range?.label ?? 'Semua Periode';
+      final fileSuffix =
+          range == null ? 'Semua-Periode' : range.label.replaceAll(' ', '-');
+      final path = await ref.read(excelExportServiceProvider).exportWorkbookFile(
+            periodLabel: periodLabel,
+            fileSuffix: fileSuffix,
+            start: range?.start,
+            end: range?.endExclusive,
+          );
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(path)], text: 'FinTrack Excel $periodLabel'),
+      );
+      HapticFeedback.mediumImpact();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal ekspor Excel: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
@@ -230,8 +244,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final accounts = ref.watch(allAccountsProvider).valueOrNull ?? <Account>[];
     final netWorthPoints = ref.watch(netWorthHistoryProvider).valueOrNull ?? <NetWorthPoint>[];
     final pace = ref.watch(spendingPaceProvider).valueOrNull;
+    final summary = ref.watch(financialSummaryProvider).valueOrNull;
+    final profile = ref.watch(userProfileProvider).valueOrNull;
+    final usePaydayCycle = ref.watch(reportPaydayCycleProvider);
+    final paydayDay = profile?.paydayOfMonth ?? 25;
+    final targetSavingsPct = profile?.savingsTargetPct ?? 20;
     final bucketOverrides = ref.watch(category503020TagsProvider).valueOrNull ?? {};
     final catIntel = ref.watch(categoryIntelligenceServiceProvider);
+
+    final PeriodDateRange? activeRange = _isAllMonths
+        ? null
+        : WealthAnalyticsService.resolvePeriodRange(
+            year: _selectedYear,
+            month: _selectedMonth + 1,
+            usePaydayCycle: usePaydayCycle,
+            paydayOfMonth: paydayDay,
+          );
 
     final categoriesById = {for (final c in categories) c.id: c};
     final accountsById = {for (final a in accounts) a.id: a};
@@ -242,52 +270,80 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       appBar: AppBar(
         title: const Text('Analitik'),
         actions: [
-          TextButton.icon(
-            onPressed: _exportingPdf ? null : _downloadPdf,
-            icon: _exportingPdf
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(LucideIcons.fileText, size: 17),
-            label: const Text('PDF', style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
-          TextButton.icon(
-            onPressed: () {
-              final allTxs = allTxsAsync.valueOrNull ?? <Transaction>[];
-              final periodTxs = _isAllMonths
-                  ? allTxs
-                  : allTxs
-                      .where((tx) =>
-                          tx.date.year == _selectedYear &&
-                          tx.date.month == _selectedMonth + 1)
-                      .toList();
-              _download(periodTxs);
-            },
-            icon: Icon(
-              _downloadSuccess ? LucideIcons.circleCheck : LucideIcons.download,
-              size: 17,
-              color: _downloadSuccess ? AppTheme.emerald : null,
+          if (_exporting)
+            const Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: Center(
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            )
+          else
+            PopupMenuButton<String>(
+              tooltip: 'Ekspor Laporan',
+              onSelected: (v) {
+                if (v == 'pdf') _exportPdf(activeRange);
+                if (v == 'xlsx') _exportExcel(activeRange);
+                if (v == 'csv') _exportCsv(activeRange);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'pdf',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.fileText, size: 16),
+                      SizedBox(width: 10),
+                      Text('Ekspor PDF (e-Statement)'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'xlsx',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.fileSpreadsheet, size: 16),
+                      SizedBox(width: 10),
+                      Text('Ekspor Excel (.xlsx) Multi-Sheet'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'csv',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.download, size: 16),
+                      SizedBox(width: 10),
+                      Text('Ekspor CSV Mentah'),
+                    ],
+                  ),
+                ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(LucideIcons.download, size: 17),
+                    const SizedBox(width: 5),
+                    const Text('Ekspor', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 2),
+                    Icon(LucideIcons.chevronDown, size: 14, color: secondary),
+                  ],
+                ),
+              ),
             ),
-            label: Text(
-              _downloadSuccess ? 'OK' : 'CSV',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
         ],
       ),
       body: allTxsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Error: $e')),
         data: (allTxs) {
-          final periodTxs = _isAllMonths
+          final periodTxs = activeRange == null
               ? allTxs
-              : allTxs
-                  .where((tx) =>
-                      tx.date.year == _selectedYear &&
-                      tx.date.month == _selectedMonth + 1)
-                  .toList();
+              : allTxs.where((tx) => activeRange.contains(tx.date)).toList();
 
           final totalIncome = periodTxs.fold<double>(0, (s, t) => s + _incomeAmount(t));
           final totalExpense = periodTxs.fold<double>(0, (s, t) => s + _expenseAmount(t));
@@ -336,6 +392,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             categories: categories,
             overrides: bucketOverrides,
           );
+          final tagSummaries = WealthAnalyticsService.summarizeTags(periodTxs);
+          final runway = summary == null
+              ? null
+              : WealthAnalyticsService.calculateRunway(
+                  summary: summary,
+                  allTransactions: allTxs,
+                  paydayOfMonth: paydayDay,
+                );
+          final healthScore = summary == null
+              ? null
+              : WealthAnalyticsService.calculateHealthScore(
+                  summary: summary,
+                  rule503020: rule503020,
+                  targetSavingsRatePct: targetSavingsPct,
+                  spendingPace: pace,
+                );
 
           final q = _search.trim().toLowerCase();
           final filteredTxs = periodTxs.where((tx) {
@@ -366,14 +438,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                           child: Column(
                             children: [
                               Text(
-                                '${_monthNames[_selectedMonth]} $_selectedYear',
+                                activeRange?.label ??
+                                    '${_monthNames[_selectedMonth]} $_selectedYear',
                                 style: const TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
                                 ),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                '${periodTxs.length} transaksi',
+                                '${periodTxs.length} transaksi${activeRange?.isPaydayCycle == true ? ' • Siklus Gajian' : ''}',
                                 style: TextStyle(fontSize: 11, color: secondary),
                               ),
                             ],
@@ -423,6 +499,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     ],
                   ),
                 ),
+                // Period Mode Toggle: Kalender vs Siklus Gajian (Tgl X)
+                if (!_isAllMonths && paydayDay > 1) ...[
+                  const SizedBox(height: 8),
+                  PillSegmentedBar<bool>(
+                    items: [
+                      const (value: false, label: 'Bulan Kalender (Tgl 1)'),
+                      (value: true, label: 'Siklus Gajian (Tgl $paydayDay)'),
+                    ],
+                    selected: usePaydayCycle,
+                    onSelect: (v) {
+                      HapticFeedback.selectionClick();
+                      ref.read(reportPaydayCycleProvider.notifier).state = v;
+                    },
+                  ),
+                ],
                 const SizedBox(height: 12),
                 // 3 KPI Summary Row
                 Row(
@@ -503,6 +594,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     ),
                   ],
                 ),
+                if (healthScore != null) ...[
+                  const SizedBox(height: 12),
+                  _HealthScoreCard(score: healthScore),
+                ],
+                if (runway != null) ...[
+                  const SizedBox(height: 12),
+                  _RunwayForecastCard(runway: runway, visible: visible),
+                ],
                 // Copilot-style Spending Pace Card (for current month when budgets exist)
                 if (pace != null && pace.hasBudget) ...[
                   const SizedBox(height: 12),
@@ -512,6 +611,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                   const SizedBox(height: 12),
                   _Rule503020Card(summary: rule503020, visible: visible),
                 ],
+                const SizedBox(height: 12),
+                _TagTrackerCard(
+                  tags: tagSummaries,
+                  visible: visible,
+                  accountsById: accountsById,
+                ),
                 const SizedBox(height: 14),
                 // Chart Mode Switcher: Arus Kas vs Kekayaan Bersih (Net Worth)
                 ObsidianCard(
@@ -1237,6 +1342,446 @@ class _Rule503020Card extends StatelessWidget {
           ),
           Text(ideal, style: TextStyle(fontSize: 9, color: secondary)),
         ],
+      ),
+    );
+  }
+}
+
+class _HealthScoreCard extends StatelessWidget {
+  const _HealthScoreCard({required this.score});
+  final FinancialHealthScore score;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = AppTheme.secondaryText(context);
+    final Color gradeColor = score.totalScore >= 80
+        ? AppTheme.emerald
+        : score.totalScore >= 65
+            ? AppTheme.sky
+            : score.totalScore >= 50
+                ? AppTheme.amber
+                : AppTheme.rose;
+
+    return ObsidianCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: gradeColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: gradeColor.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  score.grade,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: gradeColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Skor Kesehatan Finansial',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      score.statusLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: gradeColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '${score.totalScore}/100',
+                style: AppTheme.moneyStyle(
+                  context,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: gradeColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: score.pillars.map((p) {
+              return Container(
+                width: (MediaQuery.of(context).size.width - 74) / 2,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.subtleFill(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            p.name,
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Text(
+                          '${p.score}/${p.maxScore}',
+                          style: AppTheme.moneyStyle(
+                            context,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: gradeColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      p.detail,
+                      style: TextStyle(fontSize: 10, color: secondary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RunwayForecastCard extends StatelessWidget {
+  const _RunwayForecastCard({required this.runway, required this.visible});
+  final CashflowRunwayForecast runway;
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = AppTheme.secondaryText(context);
+    final Color riskColor = switch (runway.risk) {
+      RunwayRisk.safe => AppTheme.emerald,
+      RunwayRisk.caution => AppTheme.amber,
+      RunwayRisk.danger => AppTheme.rose,
+    };
+    final String riskHeadline = switch (runway.risk) {
+      RunwayRisk.safe => 'Aman sampai gajian berikutnya ✓',
+      RunwayRisk.caution => 'Jaga ritme belanja harian',
+      RunwayRisk.danger => 'Berisiko defisit sebelum gajian!',
+    };
+
+    return ObsidianCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.trendingUp, size: 17, color: riskColor),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Prediksi Cashflow (Runway)',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: riskColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'H-${runway.daysUntilPayday} Gajian',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: riskColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            riskHeadline,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: riskColor),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.subtleFill(context),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Jatah Harian Aman',
+                          style: TextStyle(fontSize: 10, color: secondary)),
+                      const SizedBox(height: 3),
+                      Text(
+                        visible
+                            ? '${formatCompactCurrency(runway.safeDailyAllowance)}/hr'
+                            : '••••',
+                        style: AppTheme.moneyStyle(
+                          context,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.emerald,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.subtleFill(context),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Estimasi Sisa Gajian',
+                          style: TextStyle(fontSize: 10, color: secondary)),
+                      const SizedBox(height: 3),
+                      Text(
+                        visible
+                            ? formatCompactCurrency(runway.projectedSafeAtPayday)
+                            : '••••',
+                        style: AppTheme.moneyStyle(
+                          context,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: runway.projectedSafeAtPayday >= 0
+                              ? AppTheme.primaryText(context)
+                              : AppTheme.rose,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TagTrackerCard extends ConsumerWidget {
+  const _TagTrackerCard({
+    required this.tags,
+    required this.visible,
+    required this.accountsById,
+  });
+
+  final List<TagSummary> tags;
+  final bool visible;
+  final Map<String, Account> accountsById;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final secondary = AppTheme.secondaryText(context);
+
+    return ObsidianCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.tag, size: 16, color: Color(0xFF8B5CF6)),
+              SizedBox(width: 8),
+              Text(
+                'Pelacak Proyek & #Tag',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (tags.isEmpty)
+            Text(
+              'Belum ada #hashtag pada periode ini. Tambahkan #liburan, #reimburse, atau #proyek di catatan transaksi / Catat Kilat untuk mengelompokkan biaya acara.',
+              style: TextStyle(fontSize: 11.5, color: secondary, height: 1.4),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: tags.map((t) {
+                return InkWell(
+                  onTap: () => _openTagSheet(context, ref, t),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF8B5CF6).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          t.tag,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF8B5CF6),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          visible
+                              ? formatCompactCurrency(t.totalVolume)
+                              : '••••',
+                          style: AppTheme.moneyStyle(
+                            context,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '(${t.txCount})',
+                          style: TextStyle(fontSize: 10.5, color: secondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _openTagSheet(BuildContext context, WidgetRef ref, TagSummary tag) {
+    final secondary = AppTheme.secondaryText(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.78),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceCard(ctx),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          14,
+          20,
+          MediaQuery.of(ctx).padding.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  tag.tag,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF8B5CF6),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${tag.txCount} transaksi',
+                  style: TextStyle(fontSize: 12, color: secondary),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(LucideIcons.x, size: 19),
+                ),
+              ],
+            ),
+            Text(
+              'Keluar: ${formatCurrency(tag.totalExpense)}${tag.totalIncome > 0 ? ' • Masuk: ${formatCurrency(tag.totalIncome)}' : ''}',
+              style: AppTheme.moneyStyle(
+                ctx,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: secondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: tag.transactions.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, idx) {
+                  final tx = tag.transactions[idx];
+                  final isInc = tx.type == TransactionTypes.income;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      showTransactionDetailModal(context, ref, tx);
+                    },
+                    title: Text(
+                      tx.note,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${accountsById[tx.accountId]?.name ?? 'Dompet'} • ${groupedDateLabel(tx.date)}',
+                      style: TextStyle(fontSize: 11, color: secondary),
+                    ),
+                    trailing: Text(
+                      '${isInc ? '+' : '-'}${formatCurrency(tx.amount.abs())}',
+                      style: AppTheme.moneyStyle(
+                        ctx,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: isInc ? AppTheme.emerald : AppTheme.rose,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

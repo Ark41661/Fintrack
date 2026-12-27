@@ -1,19 +1,24 @@
+import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fintrack/core/database/app_database.dart';
 import 'package:fintrack/core/domain/models/enums.dart';
+import 'package:fintrack/core/domain/services/auto_backup_service.dart';
 import 'package:fintrack/core/domain/services/balance_calculator.dart';
 import 'package:fintrack/core/domain/services/category_intelligence_service.dart';
 import 'package:fintrack/core/domain/services/debt_service.dart';
+import 'package:fintrack/core/domain/services/excel_export_service.dart';
 import 'package:fintrack/core/domain/services/export_import_service.dart';
 import 'package:fintrack/core/domain/services/habit_service.dart';
 import 'package:fintrack/core/domain/services/insight_engine.dart';
 import 'package:fintrack/core/domain/services/native_bridge_service.dart';
 import 'package:fintrack/core/domain/services/pdf_report_service.dart';
 import 'package:fintrack/core/domain/services/plan_service.dart';
+import 'package:fintrack/core/domain/services/security_service.dart';
 import 'package:fintrack/core/domain/services/smart_input_parser.dart';
 import 'package:fintrack/core/domain/services/transaction_service.dart';
 import 'package:fintrack/core/domain/services/update_check_service.dart';
+import 'package:fintrack/core/domain/services/wealth_analytics_service.dart';
 import 'package:fintrack/core/widgets/amount_input.dart';
 import 'package:fintrack/core/widgets/summary_card.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -837,6 +842,152 @@ void main() {
       expect(UpdateCheckService.isNewerVersion('v1.2.0', '1.1.0'), isTrue);
       expect(UpdateCheckService.isNewerVersion('1.1.0', '1.1.0'), isFalse);
       expect(UpdateCheckService.isNewerVersion('1.0.9', '1.1.0'), isFalse);
+    });
+
+    test('SecurityService persists Auto-Lock grace period & Privacy Screen flag', () async {
+      final sec = SecurityService(db);
+      expect(await sec.getAutoLockSeconds(), 30);
+      expect(await sec.isPrivacyScreenEnabled(), isFalse);
+
+      await sec.setAutoLockSeconds(60);
+      await sec.setPrivacyScreenEnabled(true);
+      expect(await sec.getAutoLockSeconds(), 60);
+      expect(await sec.isPrivacyScreenEnabled(), isTrue);
+      expect(SecurityService.autoLockLabel(60), 'Setelah 1 menit');
+    });
+  });
+
+  group('v1.2.0 Payday Cycle, #Hashtags, Runway, Health Score, Excel & Encrypted Backup', () {
+    test('Payday cycle range resolves 25th-to-24th window accurately', () {
+      final cal = WealthAnalyticsService.resolvePeriodRange(
+        year: 2026,
+        month: 12,
+        usePaydayCycle: false,
+        paydayOfMonth: 25,
+      );
+      expect(cal.start, DateTime(2026, 12, 1));
+      expect(cal.endExclusive, DateTime(2027, 1, 1));
+      expect(cal.isPaydayCycle, isFalse);
+
+      final payday = WealthAnalyticsService.resolvePeriodRange(
+        year: 2026,
+        month: 12,
+        usePaydayCycle: true,
+        paydayOfMonth: 25,
+      );
+      expect(payday.start, DateTime(2026, 11, 25));
+      expect(payday.endExclusive, DateTime(2026, 12, 25));
+      expect(payday.isPaydayCycle, isTrue);
+      expect(payday.contains(DateTime(2026, 11, 26)), isTrue);
+      expect(payday.contains(DateTime(2026, 12, 24)), isTrue);
+      expect(payday.contains(DateTime(2026, 12, 25)), isFalse);
+    });
+
+    test('#Hashtag extraction & project summary + Runway & Health Score (0-100)', () async {
+      final accId = await createAccount(name: 'BCA', initial: 0);
+      final cats = await db.getAllCategories();
+      final incCat = cats.firstWhere((c) => c.type == CategoryTypes.income);
+      final expCat = cats.firstWhere((c) => c.type == CategoryTypes.expense);
+
+      final now = DateTime(2026, 12, 15, 10, 0);
+      await txService.addIncome(
+        accountId: accId,
+        amount: 10000000,
+        categoryId: incCat.id,
+        date: DateTime(2026, 12, 1),
+        note: 'Gaji Desember',
+      );
+      await txService.addExpense(
+        accountId: accId,
+        amount: 600000,
+        categoryId: expCat.id,
+        date: DateTime(2026, 12, 5),
+        note: 'Hotel Bali #liburanBali #reimburse',
+      );
+      await txService.addExpense(
+        accountId: accId,
+        amount: 400000,
+        categoryId: expCat.id,
+        date: DateTime(2026, 12, 6),
+        note: 'Tiket Pesawat #liburanBali',
+      );
+
+      final txs = await db.getAllTransactions();
+      final tags = WealthAnalyticsService.summarizeTags(txs);
+      expect(tags.first.tag, '#liburanbali');
+      expect(tags.first.totalExpense, 1000000);
+      expect(tags.first.txCount, 2);
+
+      final summary = await balanceCalc.getFinancialSummary();
+      final runway = WealthAnalyticsService.calculateRunway(
+        summary: summary,
+        allTransactions: txs,
+        paydayOfMonth: 25,
+        nowOverride: now,
+      );
+      expect(runway.daysUntilPayday, 10);
+      expect(runway.risk, RunwayRisk.safe);
+      expect(runway.safeDailyAllowance, closeTo(900000, 1));
+
+      final rule = catIntel.calculate503020(
+        transactions: txs,
+        categories: cats,
+        overrides: {},
+      );
+      final health = WealthAnalyticsService.calculateHealthScore(
+        summary: summary,
+        rule503020: rule,
+        targetSavingsRatePct: 20,
+      );
+      expect(health.totalScore, greaterThanOrEqualTo(80));
+      expect(health.pillars.length, 4);
+    });
+
+    test('ExcelExportService builds valid 4-sheet OOXML .xlsx archive offline', () async {
+      final accId = await createAccount(name: 'BCA', initial: 3000000);
+      final expCatId = await getExpenseCategoryId();
+      await txService.addExpense(
+        accountId: accId,
+        amount: 55000,
+        categoryId: expCatId,
+        date: DateTime.now(),
+        note: 'Kebab & kopi #jajan',
+      );
+      await debtService.addDebt(
+        personName: 'Budi',
+        type: DebtTypes.receivable,
+        totalAmount: 50000,
+      );
+
+      final excelSvc = ExcelExportService(db, balanceCalc, catIntel, debtService);
+      final bytes = await excelSvc.buildWorkbookBytes(periodLabel: 'Desember 2026');
+      expect(bytes.length, greaterThan(500));
+      // ZIP header "PK"
+      expect(bytes[0], 0x50);
+      expect(bytes[1], 0x4B);
+
+      final decoded = ZipDecoder().decodeBytes(bytes);
+      final names = decoded.files.map((f) => f.name).toSet();
+      expect(names.contains('xl/workbook.xml'), isTrue);
+      expect(names.contains('xl/worksheets/sheet1.xml'), isTrue);
+      expect(names.contains('xl/worksheets/sheet2.xml'), isTrue);
+      expect(names.contains('xl/worksheets/sheet3.xml'), isTrue);
+      expect(names.contains('xl/worksheets/sheet4.xml'), isTrue);
+    });
+
+    test('AutoBackupService encrypts & decrypts JSON backups and rejects wrong passwords', () {
+      const plain = '{"version":2,"accounts":[{"name":"BCA"}]}';
+      final enc = AutoBackupService.encryptJsonPayload(plain, 'rahasia123');
+      expect(AutoBackupService.isEncryptedBackupContent(enc), isTrue);
+      expect(enc.contains('BCA'), isFalse);
+
+      final decrypted = AutoBackupService.decryptJsonPayload(enc, 'rahasia123');
+      expect(decrypted, plain);
+
+      expect(
+        () => AutoBackupService.decryptJsonPayload(enc, 'salah999'),
+        throwsException,
+      );
     });
   });
 }

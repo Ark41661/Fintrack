@@ -15,7 +15,23 @@ class SecurityService {
   static const _pinKey = 'pin_hash';
   static const _pinSaltKey = 'pin_salt';
   static const _biometricKey = 'biometric_enabled';
+  static const _autoLockKey = 'auto_lock_seconds';
+  static const _privacyScreenKey = 'privacy_screen_enabled';
   static const _hashIterations = 10000;
+
+  static const autoLockOptions = <(int seconds, String label)>[
+    (0, 'Segera saat keluar'),
+    (30, 'Setelah 30 detik'),
+    (60, 'Setelah 1 menit'),
+    (300, 'Setelah 5 menit'),
+  ];
+
+  static String autoLockLabel(int seconds) {
+    for (final opt in autoLockOptions) {
+      if (opt.$1 == seconds) return opt.$2;
+    }
+    return seconds == 0 ? 'Segera saat keluar' : 'Setelah $seconds detik';
+  }
 
   String _generateSalt() {
     final rng = Random.secure();
@@ -79,6 +95,24 @@ class SecurityService {
 
   Future<void> setBiometricEnabled(bool enabled) async {
     await _storage.write(key: _biometricKey, value: enabled.toString());
+  }
+
+  Future<int> getAutoLockSeconds() async {
+    final raw = await _db.getSetting(_autoLockKey);
+    return int.tryParse(raw ?? '') ?? 30;
+  }
+
+  Future<void> setAutoLockSeconds(int seconds) async {
+    await _db.setSetting(_autoLockKey, seconds.clamp(0, 3600).toString());
+  }
+
+  Future<bool> isPrivacyScreenEnabled() async {
+    final raw = await _db.getSetting(_privacyScreenKey);
+    return raw == 'true';
+  }
+
+  Future<void> setPrivacyScreenEnabled(bool enabled) async {
+    await _db.setSetting(_privacyScreenKey, enabled.toString());
   }
 
   Future<bool> canUseBiometric() async {

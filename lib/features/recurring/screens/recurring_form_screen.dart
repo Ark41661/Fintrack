@@ -5,9 +5,12 @@ import 'package:fintrack/core/providers/providers.dart';
 import 'package:fintrack/core/theme/app_theme.dart';
 import 'package:fintrack/core/utils/currency_formatter.dart';
 import 'package:fintrack/core/widgets/amount_input.dart';
+import 'package:fintrack/core/widgets/obsidian_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:uuid/uuid.dart';
 
 class RecurringFormScreen extends ConsumerStatefulWidget {
@@ -58,21 +61,18 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
     });
   }
 
-  double _parseAmount(String v) =>
-      double.tryParse(v.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_accountId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pilih rekening terlebih dahulu')),
+        const SnackBar(content: Text('Pilih dompet terlebih dahulu')),
       );
       return;
     }
-    final amount = _parseAmount(_amountCtrl.text);
+    final amount = evaluateAmountExpression(_amountCtrl.text);
     if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nominal harus lebih dari 0')),
+        const SnackBar(content: Text('Nominal harus lebih dari Rp 0')),
       );
       return;
     }
@@ -105,6 +105,7 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
           ));
         }
       }
+      HapticFeedback.mediumImpact();
       invalidateFinancialData(ref);
       if (mounted) {
         context.pop();
@@ -113,6 +114,7 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
             content: Text(widget.recurringId == null
                 ? 'Tagihan rutin ditambahkan'
                 : 'Tagihan rutin diperbarui'),
+            backgroundColor: AppTheme.emerald,
           ),
         );
       }
@@ -136,71 +138,65 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
       appBar: AppBar(
-        title: Text(
-          isEdit ? 'Edit Transaksi Rutin' : 'Tambah Transaksi Rutin',
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
+        title: Text(isEdit ? 'Edit Tagihan Rutin' : 'Tambah Tagihan Rutin'),
       ),
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
           children: [
-            Container(
+            ObsidianCard(
+              color: AppTheme.sky.withValues(alpha: 0.10),
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppTheme.royalBlue.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.royalBlue.withValues(alpha: 0.25)),
-              ),
               child: const Row(
                 children: [
-                  Icon(Icons.info_outline, size: 16, color: AppTheme.royalBlue),
-                  SizedBox(width: 8),
+                  Icon(LucideIcons.repeat, size: 17, color: AppTheme.sky),
+                  SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Akan diingatkan H-7, H-0, dan jika terlambat di Beranda untuk pencatatan 1-tap.',
-                      style: TextStyle(fontSize: 11, color: AppTheme.royalBlue, height: 1.4),
+                      'Tagihan pengeluaran rutin otomatis diamankan di Safe-to-Spend & diingatkan di Beranda.',
+                      style: TextStyle(fontSize: 11.5, height: 1.4),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Nama tagihan / pemasukan *',
-                hintText: 'Contoh: Listrik PLN, Internet, Gaji Bulanan',
-              ),
-              validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _amountCtrl,
-              decoration: const InputDecoration(labelText: 'Nominal *', prefixText: 'Rp '),
-              keyboardType: TextInputType.number,
-              inputFormatters: [ThousandsFormatter()],
-              validator: (v) => _parseAmount(v ?? '') <= 0 ? 'Nominal wajib > 0' : null,
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              key: ValueKey('rec_type_$_type'),
-              initialValue: _type,
-              decoration: const InputDecoration(labelText: 'Jenis'),
+            const SizedBox(height: 14),
+            PillSegmentedBar<String>(
               items: const [
-                DropdownMenuItem(value: TransactionTypes.expense, child: Text('Pengeluaran')),
-                DropdownMenuItem(value: TransactionTypes.income, child: Text('Pemasukan')),
+                (value: TransactionTypes.expense, label: 'Pengeluaran'),
+                (value: TransactionTypes.income, label: 'Pemasukan'),
               ],
-              onChanged: (v) => setState(() {
-                final next = v ?? TransactionTypes.expense;
-                if (next != _type) {
+              selected: _type,
+              onSelect: (next) {
+                if (next == _type) return;
+                setState(() {
                   _type = next;
                   _categoryId = null;
-                }
-              }),
+                });
+              },
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
+            ObsidianCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Tagihan / Pemasukan *',
+                      hintText: 'Contoh: Listrik PLN, Wi-Fi, Kos, Gaji',
+                      prefixIcon: Icon(LucideIcons.fileText, size: 17),
+                    ),
+                    validator: (v) => v == null || v.trim().isEmpty ? 'Wajib diisi' : null,
+                  ),
+                  const SizedBox(height: 14),
+                  BigAmountField(controller: _amountCtrl),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             catsAsync.when(
               data: (cats) {
                 final validCat =
@@ -208,40 +204,34 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
                 return DropdownButtonFormField<String>(
                   key: ValueKey('rec_cat_${_type}_$validCat'),
                   initialValue: validCat,
-                  decoration: const InputDecoration(labelText: 'Kategori (opsional)'),
+                  decoration: const InputDecoration(
+                    labelText: 'Kategori (opsional)',
+                    prefixIcon: Icon(LucideIcons.tag, size: 17),
+                  ),
                   items: cats
                       .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
                       .toList(),
                   onChanged: (v) => setState(() => _categoryId = v),
                 );
               },
-              loading: () => const SizedBox(
-                height: 50,
-                child: Center(child: CircularProgressIndicator()),
-              ),
+              loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Text('Error: $e'),
             ),
             const SizedBox(height: 12),
             accsAsync.when(
               data: (accs) {
                 if (accs.isEmpty) {
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.amberBg,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
-                    ),
+                  return ObsidianCard(
+                    color: AppTheme.amber.withValues(alpha: 0.12),
+                    padding: const EdgeInsets.all(14),
                     child: Row(
                       children: [
-                        const Icon(Icons.warning_amber_rounded,
-                            size: 16, color: AppTheme.amber),
+                        const Icon(LucideIcons.triangleAlert,
+                            size: 17, color: AppTheme.amber),
                         const SizedBox(width: 8),
                         const Expanded(
-                          child: Text(
-                            'Belum ada rekening. Tambah rekening dulu di Dompet.',
-                            style: TextStyle(fontSize: 12, color: AppTheme.amberText),
-                          ),
+                          child: Text('Belum ada dompet aktif.',
+                              style: TextStyle(fontSize: 12)),
                         ),
                         TextButton(
                           onPressed: () => context.push('/accounts/new'),
@@ -251,17 +241,22 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
                     ),
                   );
                 }
-                final validAcc =
-                    accs.any((a) => a.id == _accountId) ? _accountId : null;
+                final validAcc = accs.any((a) => a.id == _accountId)
+                    ? _accountId
+                    : accs.first.id;
+                _accountId = validAcc;
                 return DropdownButtonFormField<String>(
                   key: ValueKey('rec_acc_$validAcc'),
                   initialValue: validAcc,
-                  decoration: const InputDecoration(labelText: 'Rekening sumber *'),
+                  decoration: const InputDecoration(
+                    labelText: 'Dompet Sumber *',
+                    prefixIcon: Icon(LucideIcons.wallet, size: 17),
+                  ),
                   items: accs
                       .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
                       .toList(),
                   onChanged: (v) => setState(() => _accountId = v),
-                  validator: (v) => v == null ? 'Pilih rekening' : null,
+                  validator: (v) => v == null ? 'Pilih dompet' : null,
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -271,7 +266,10 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
             DropdownButtonFormField<int>(
               key: ValueKey('rec_day_$_day'),
               initialValue: _day,
-              decoration: const InputDecoration(labelText: 'Tanggal jatuh tempo tiap bulan *'),
+              decoration: const InputDecoration(
+                labelText: 'Tanggal Jatuh Tempo Tiap Bulan *',
+                prefixIcon: Icon(LucideIcons.calendar, size: 17),
+              ),
               items: List.generate(
                 28,
                 (i) => DropdownMenuItem(value: i + 1, child: Text('Tanggal ${i + 1}')),
@@ -281,26 +279,28 @@ class _RecurringFormScreenState extends ConsumerState<RecurringFormScreen> {
             if (isEdit) ...[
               const SizedBox(height: 12),
               SwitchListTile(
-                title: const Text('Aktifkan pengingat rutin'),
+                title: const Text('Aktifkan pengingat rutin',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
                 value: _isActive,
+                activeThumbColor: AppTheme.emerald,
                 onChanged: (v) => setState(() => _isActive = v),
                 contentPadding: EdgeInsets.zero,
               ),
             ],
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _loading ? null : _save,
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.royalBlue,
-                padding: const EdgeInsets.symmetric(vertical: 14),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _loading ? null : _save,
+                icon: _loading
+                    ? const SizedBox(
+                        height: 16,
+                        width: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(LucideIcons.check, size: 17),
+                label: Text(isEdit ? 'Simpan Perubahan' : 'Simpan Tagihan Rutin'),
               ),
-              child: _loading
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : Text(isEdit ? 'Simpan Perubahan' : 'Tambah Transaksi Rutin'),
             ),
           ],
         ),

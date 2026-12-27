@@ -165,6 +165,26 @@ class NativeBridgeService {
     } catch (_) {}
   }
 
+  Future<void> openAppDetailsSettings() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('openAppDetailsSettings');
+    } catch (_) {}
+  }
+
+  Future<void> setPrivacyScreenEnabled(bool enabled) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setPrivacyScreenEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<bool> installApk(String filePath) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    final res = await _channel.invokeMethod<bool>('installApk', {'filePath': filePath});
+    return res ?? false;
+  }
+
   Future<void> setAutoCaptureEnabled(bool enabled) async {
     if (kIsWeb || !Platform.isAndroid) return;
     try {

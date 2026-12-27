@@ -1,7 +1,9 @@
 import 'package:fintrack/core/database/app_database.dart';
+import 'package:fintrack/core/domain/services/auto_backup_service.dart';
 import 'package:fintrack/core/domain/services/balance_calculator.dart';
 import 'package:fintrack/core/domain/services/category_intelligence_service.dart';
 import 'package:fintrack/core/domain/services/debt_service.dart';
+import 'package:fintrack/core/domain/services/excel_export_service.dart';
 import 'package:fintrack/core/domain/services/export_import_service.dart';
 import 'package:fintrack/core/domain/services/habit_service.dart';
 import 'package:fintrack/core/domain/services/insight_engine.dart';
@@ -131,6 +133,28 @@ final capturedDraftsProvider = FutureProvider<List<CapturedNotificationDraft>>((
 final updateCheckServiceProvider = Provider<UpdateCheckService>((ref) {
   return UpdateCheckService(ref.watch(databaseProvider));
 });
+
+final excelExportServiceProvider = Provider<ExcelExportService>((ref) {
+  return ExcelExportService(
+    ref.watch(databaseProvider),
+    ref.watch(balanceCalculatorProvider),
+    ref.watch(categoryIntelligenceServiceProvider),
+    ref.watch(debtServiceProvider),
+  );
+});
+
+final autoBackupServiceProvider = Provider<AutoBackupService>((ref) {
+  return AutoBackupService(
+    ref.watch(databaseProvider),
+    ref.watch(exportImportServiceProvider),
+  );
+});
+
+final autoBackupStatusProvider = FutureProvider<AutoBackupStatus>((ref) async {
+  return ref.watch(autoBackupServiceProvider).getStatus();
+});
+
+final reportPaydayCycleProvider = StateProvider<bool>((ref) => false);
 
 final financialSummaryProvider = FutureProvider<FinancialSummary>((ref) async {
   final calc = ref.watch(balanceCalculatorProvider);
@@ -305,4 +329,5 @@ void invalidateFinancialData(WidgetRef ref) {
   ref.invalidate(habitStatusProvider);
   ref.invalidate(notificationPrefsProvider);
   ref.invalidate(capturedDraftsProvider);
+  ref.invalidate(autoBackupStatusProvider);
 }

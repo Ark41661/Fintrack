@@ -771,12 +771,12 @@ class _QuickActionBottomSheetState
                 const SizedBox(width: 10),
                 Expanded(
                   child: _QuickSheetTile(
-                    icon: LucideIcons.handCoins,
-                    label: 'Hutang',
+                    icon: LucideIcons.users,
+                    label: 'Patungan',
                     color: const Color(0xFF8B5CF6),
                     onTap: () {
                       Navigator.pop(context);
-                      widget.parentContext.push('/debts');
+                      widget.parentContext.push('/split-bill');
                     },
                   ),
                 ),

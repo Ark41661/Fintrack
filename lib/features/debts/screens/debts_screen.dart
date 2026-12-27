@@ -11,6 +11,7 @@ import 'package:fintrack/core/widgets/summary_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class DebtsScreen extends ConsumerStatefulWidget {
@@ -37,6 +38,11 @@ class _DebtsScreenState extends ConsumerState<DebtsScreen> {
       appBar: AppBar(
         title: const Text('Hutang & Piutang'),
         actions: [
+          TextButton.icon(
+            onPressed: () => context.push('/split-bill'),
+            icon: const Icon(LucideIcons.users, size: 16),
+            label: const Text('Patungan', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
           IconButton(
             icon: const Icon(LucideIcons.plus, size: 21),
             tooltip: 'Catat baru',
